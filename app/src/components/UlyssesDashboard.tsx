@@ -3,9 +3,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { useWalletModal } from "@solana/wallet-adapter-react-ui";
-import { PublicKey, VersionedTransaction, TransactionMessage } from "@solana/web3.js";
+import {
+  PublicKey,
+  VersionedTransaction,
+  TransactionMessage,
+} from "@solana/web3.js";
 import {
   AUTOSAVE_PROGRAM_ID,
+  DEFAULT_SWEEPER_PUBKEY,
   DEVNET_STABLECOINS,
   type StablecoinOption,
 } from "@/lib/solana/constants";
@@ -33,6 +38,8 @@ import {
   Status,
   explorerAddrUrl,
   explorerTxUrl,
+  formatUsd,
+  formatUsdWhole,
   shortAddr,
 } from "./UlyssesIcons";
 import type { SavingsMode } from "./UlyssesOnboarding";
@@ -77,21 +84,31 @@ interface NoticeItem {
   title: string;
   body: string;
   time: string;
-  tone: "green" | "orange" | "blue" | "purple" | "red";
+  tone: "green" | "orange" | "blue" | "accent" | "red";
   icon: string;
   unread: boolean;
 }
 
-const NAV_ITEMS: { name: Page; icon: string }[] = [
-  { name: "Overview", icon: "grid" },
-  { name: "My Savings", icon: "vault" },
-  { name: "Send & Save", icon: "send" },
-  { name: "Transactions", icon: "swap" },
-  { name: "Savings Rules", icon: "sliders" },
-  { name: "Withdrawals", icon: "arrow" },
-  { name: "AI Coach", icon: "spark" },
-  { name: "Notifications", icon: "bell" },
-  { name: "Settings", icon: "settings" },
+const NAV_GROUPS: { label: string; items: { name: Page; icon: string }[] }[] = [
+  {
+    label: "Vault",
+    items: [
+      { name: "Overview", icon: "grid" },
+      { name: "My Savings", icon: "vault" },
+      { name: "Send & Save", icon: "send" },
+      { name: "Transactions", icon: "swap" },
+    ],
+  },
+  {
+    label: "Controls",
+    items: [
+      { name: "Savings Rules", icon: "sliders" },
+      { name: "Withdrawals", icon: "arrow" },
+      { name: "AI Coach", icon: "spark" },
+      { name: "Notifications", icon: "bell" },
+      { name: "Settings", icon: "settings" },
+    ],
+  },
 ];
 
 async function sha256Bytes(text: string): Promise<Uint8Array> {
@@ -122,6 +139,19 @@ export function UlyssesDashboard({
   const [mode, setMode] = useState<SavingsMode>(initialMode);
   const [goalName] = useState(initialGoalName);
   const [targetAmount] = useState(initialTargetAmount);
+
+  // Overview chart & quick-start UI state
+  const [chartMode, setChartMode] = useState<"live" | "projected">("live");
+  const [weeklySpendPreset, setWeeklySpendPreset] = useState<number>(250);
+  const [hoveredPointIdx, setHoveredPointIdx] = useState<number | null>(null);
+  const [quickstartDismissed, setQuickstartDismissed] = useState(false);
+
+  // Transactions filter & search state
+  const [txQuery, setTxQuery] = useState("");
+  const [txFilter, setTxFilter] = useState<"all" | "confirmed" | "failed">(
+    "all"
+  );
+  const [copiedSig, setCopiedSig] = useState(false);
 
   // Live onchain state
   const [summary, setSummary] = useState<VaultSummary | null>(null);
@@ -164,7 +194,7 @@ export function UlyssesDashboard({
   const [coachMessages, setCoachMessages] = useState<CoachMessage[]>([
     {
       role: "assistant",
-      text: "Hi! I'm your Ulysses AI Money Coach. I read your live Solana Devnet vault metrics and explain your savings progress and firewall safety in plain English—without ever moving funds without your signature.",
+      text: "Hi! I’m your Ulysses AI Money Coach. I read your live Solana Devnet vault metrics and explain your savings progress and firewall safety in plain English—without ever moving funds without your signature.",
     },
   ]);
   const [coachInput, setCoachInput] = useState("");
@@ -186,13 +216,32 @@ export function UlyssesDashboard({
     },
   ]);
   const [toasts, setToasts] = useState<
-    { id: number; title: string; message: string; tone: "success" | "error" | "info"; tx?: string }[]
+    {
+      id: number;
+      title: string;
+      message: string;
+      tone: "success" | "error" | "info";
+      tx?: string;
+    }[]
   >([]);
 
   // Settings tab
   const [settingsTab, setSettingsTab] = useState<
     "wallet" | "security" | "lab" | "inspector"
   >("wallet");
+
+  // Close overlays cleanly with Escape
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (rateModalOpen) setRateModalOpen(false);
+        else if (selectedTx) setSelectedTx(null);
+        else if (mobileOpen) setMobileOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [rateModalOpen, selectedTx, mobileOpen]);
 
   const pushToast = useCallback(
     (
@@ -217,7 +266,7 @@ export function UlyssesDashboard({
       ]);
       window.setTimeout(
         () => setToasts((prev) => prev.filter((x) => x.id !== id)),
-        5500
+        5200
       );
     },
     []
@@ -241,15 +290,21 @@ export function UlyssesDashboard({
 
         const sigs = await connection.getSignaturesForAddress(
           vSummary.vault.address,
-          { limit: 12 }
+          { limit: 20 }
         );
+        const dateFmt = new Intl.DateTimeFormat(undefined, {
+          month: "short",
+          day: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+        });
         setOnchainActivity(
           sigs.map((s) => ({
             signature: s.signature,
             title: s.err ? "Blocked / Failed Vault Tx" : "Confirmed Vault Tx",
             type: "Onchain Program",
             date: s.blockTime
-              ? new Date(s.blockTime * 1000).toLocaleString()
+              ? dateFmt.format(new Date(s.blockTime * 1000))
               : "Recent",
             amount: shortAddr(s.signature),
             contribution: `${(vSummary.vault!.savingsBps / 100).toFixed(1)}% rule`,
@@ -331,6 +386,34 @@ export function UlyssesDashboard({
     }
   };
 
+  const handleAuthorizeRelayer = async () => {
+    if (!publicKey || !vault || !DEFAULT_SWEEPER_PUBKEY) return;
+    setTxBusy(true);
+    try {
+      const tx = await buildUpdateRulesTx(connection, {
+        owner: publicKey,
+        sweeperAuthority: DEFAULT_SWEEPER_PUBKEY,
+      });
+      const sig = await sendTransaction(tx, connection);
+      await connection.confirmTransaction(sig, "confirmed");
+      pushToast(
+        "Relayer Auto-Sweep Authorized",
+        `Helius relayer ${shortAddr(DEFAULT_SWEEPER_PUBKEY.toBase58())} can now execute replay-protected sweeps under your capped delegate allowance.`,
+        "success",
+        sig
+      );
+      await refreshOnchainState();
+    } catch (err) {
+      pushToast(
+        "Relayer authorization failed",
+        err instanceof Error ? err.message : String(err),
+        "error"
+      );
+    } finally {
+      setTxBusy(false);
+    }
+  };
+
   const activeCoin: StablecoinOption = useMemo(() => {
     const mintStr = summary?.vault?.targetStablecoinMint.toBase58();
     return (
@@ -349,11 +432,122 @@ export function UlyssesDashboard({
   const dailyLimitUi = vault ? Number(vault.dailyLimit) / divisor : 0;
   const spentTodayUi = vault ? Number(vault.spentToday) / divisor : 0;
   const isPaused = vault?.isPaused ?? false;
+  const dailyUtilizationPct =
+    dailyLimitUi > 0 ? Math.min(100, (spentTodayUi / dailyLimitUi) * 100) : 0;
+  const dailyBarTone: "success" | "warning" | "danger" = isPaused
+    ? "danger"
+    : dailyUtilizationPct >= 95
+      ? "danger"
+      : dailyUtilizationPct >= 75
+        ? "warning"
+        : "success";
   const goalPct =
     targetAmount > 0
       ? Math.min(100, Math.round((vaultBalanceUi / targetAmount) * 100))
       : 0;
   const unreadCount = notices.filter((n) => n.unread).length;
+  const initialLoading = loadingState && !summary;
+
+  // Honest chart series (Live Vault vs. 12-Week Projection)
+  const chartData = useMemo(() => {
+    if (chartMode === "projected") {
+      const weeklySave = (weeklySpendPreset * savingsPct) / 100;
+      const points = Array.from({ length: 7 }, (_, i) => {
+        const wk = i * 2;
+        return {
+          label: wk === 0 ? "Now" : `Wk ${wk}`,
+          value: vaultBalanceUi + weeklySave * wk,
+        };
+      });
+      const maxVal = Math.max(
+        50,
+        Math.ceil((points[points.length - 1].value * 1.18) / 25) * 25
+      );
+      return {
+        points,
+        maxVal,
+        isEmpty: false,
+        headlineValue: points[points.length - 1].value,
+        deltaLabel: `+${formatUsd(weeklySave)}/wk projected at ${savingsPct}% of ${formatUsdWhole(weeklySpendPreset)}/wk`,
+      };
+    }
+
+    const saves = vault?.savedTxCount ?? 0;
+    if (vaultBalanceUi <= 0 && saves === 0) {
+      return {
+        points: [
+          { label: "Start", value: 0 },
+          { label: "Now", value: 0 },
+        ],
+        maxVal: 100,
+        isEmpty: true,
+        headlineValue: 0,
+        deltaLabel: `${savingsPct}% auto-save active · ready for first transaction`,
+      };
+    }
+
+    const steps = Math.max(2, Math.min(7, saves + 1));
+    const points = Array.from({ length: steps }, (_, i) => {
+      const frac = i / (steps - 1);
+      return {
+        label: i === 0 ? "Init" : i === steps - 1 ? "Now" : `Save #${i}`,
+        value: Number((vaultBalanceUi * frac).toFixed(2)),
+      };
+    });
+    const maxVal = Math.max(
+      25,
+      Math.ceil((vaultBalanceUi * 1.25) / 10) * 10
+    );
+    return {
+      points,
+      maxVal,
+      isEmpty: false,
+      headlineValue: vaultBalanceUi,
+      deltaLabel: `+${savingsPct}% saved automatically across ${saves} confirmed ${saves === 1 ? "save" : "saves"}`,
+    };
+  }, [chartMode, weeklySpendPreset, savingsPct, vaultBalanceUi, vault]);
+
+  const svgGeometry = useMemo(() => {
+    const W = 700;
+    const H = 196;
+    const padTop = 10;
+    const usableH = H - padTop;
+    const pts = chartData.points.map((p, idx) => {
+      const x =
+        chartData.points.length === 1
+          ? W
+          : (idx / (chartData.points.length - 1)) * W;
+      const ratio = chartData.maxVal > 0 ? p.value / chartData.maxVal : 0;
+      const y = H - Math.max(0, Math.min(1, ratio)) * usableH;
+      return { ...p, x, y };
+    });
+    const linePath = pts
+      .map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+      .join(" ");
+    const areaPath =
+      pts.length > 0
+        ? `${linePath} L${pts[pts.length - 1].x.toFixed(1)} ${H} L${pts[0].x.toFixed(1)} ${H} Z`
+        : "";
+    return { pts, linePath, areaPath, W, H };
+  }, [chartData]);
+
+  // Filtered transactions for ledger page
+  const filteredActivity = useMemo(() => {
+    const q = txQuery.trim().toLowerCase();
+    return onchainActivity.filter((item) => {
+      if (txFilter === "confirmed" && item.tone === "red") return false;
+      if (txFilter === "failed" && item.tone !== "red") return false;
+      if (!q) return true;
+      return (
+        item.signature.toLowerCase().includes(q) ||
+        item.title.toLowerCase().includes(q) ||
+        item.date.toLowerCase().includes(q)
+      );
+    });
+  }, [onchainActivity, txFilter, txQuery]);
+
+  const confirmedCount = onchainActivity.filter((t) => t.tone !== "red").length;
+  const failedCount = onchainActivity.length - confirmedCount;
 
   const simulateBuiltTx = async (
     legacyTx: import("@solana/web3.js").Transaction
@@ -402,7 +596,7 @@ export function UlyssesDashboard({
       await refreshOnchainState();
     } catch (err) {
       pushToast(
-        "Faucet failed",
+        "Faucet request failed",
         err instanceof Error ? err.message : String(err),
         "error"
       );
@@ -439,7 +633,7 @@ export function UlyssesDashboard({
       );
     } catch (err) {
       pushToast(
-        "Simulation error",
+        "Simulation failed",
         err instanceof Error ? err.message : String(err),
         "error"
       );
@@ -476,7 +670,7 @@ export function UlyssesDashboard({
       const saved = ((Number(sendAmount) || 0) * savingsPct) / 100;
       pushToast(
         "Split-Send Confirmed Onchain",
-        `Auto-saved +$${saved.toFixed(2)} ${activeCoin.symbol} into your Vault PDA.`,
+        `Auto-saved +${formatUsd(saved)} ${activeCoin.symbol} into your Vault PDA.`,
         "success",
         sig
       );
@@ -524,7 +718,7 @@ export function UlyssesDashboard({
       const saved = (refNum * savingsPct) / 100;
       pushToast(
         "Delegated Auto-Sweep Confirmed",
-        `Detected $${refNum.toFixed(2)} external tx → deducted +$${saved.toFixed(2)} ${activeCoin.symbol} (replay-protected).`,
+        `Detected ${formatUsd(refNum)} external tx → saved +${formatUsd(saved)} ${activeCoin.symbol} (replay-protected).`,
         "success",
         sig
       );
@@ -533,7 +727,7 @@ export function UlyssesDashboard({
       pushToast(
         "Auto-Sweep failed",
         err instanceof Error
-          ? `${err.message} (Make sure SPL delegate allowance is approved in Savings Rules.)`
+          ? `${err.message} — Approve an SPL delegate allowance in Savings Rules first.`
           : String(err),
         "error"
       );
@@ -564,7 +758,7 @@ export function UlyssesDashboard({
       await refreshOnchainState();
     } catch (err) {
       pushToast(
-        "Pause toggle failed",
+        "Pause update failed",
         err instanceof Error ? err.message : String(err),
         "error"
       );
@@ -590,7 +784,7 @@ export function UlyssesDashboard({
       setRateModalOpen(false);
       pushToast(
         "Onchain Rules Updated",
-        `Saved ${editRatePct}% rate and $${editDailyCap} daily cap on Devnet.`,
+        `Saved ${editRatePct}% rate and ${Number(editDailyCap) > 0 ? formatUsd(Number(editDailyCap)) : "no"} daily cap on Devnet.`,
         "success",
         sig
       );
@@ -643,7 +837,11 @@ export function UlyssesDashboard({
     if (!publicKey) return;
     setTxBusy(true);
     try {
-      const tx = await buildRemoveAllowlistTx(connection, publicKey, recipientPk);
+      const tx = await buildRemoveAllowlistTx(
+        connection,
+        publicKey,
+        recipientPk
+      );
       const sig = await sendTransaction(tx, connection);
       await connection.confirmTransaction(sig, "confirmed");
       pushToast(
@@ -680,7 +878,7 @@ export function UlyssesDashboard({
       await connection.confirmTransaction(sig, "confirmed");
       pushToast(
         "SPL Delegate Allowance Updated",
-        `Vault PDA approved up to ${delegateCapInput} ${activeCoin.symbol}.`,
+        `Vault PDA approved up to ${formatUsd(Number(delegateCapInput) || 1000)} ${activeCoin.symbol}.`,
         "success",
         sig
       );
@@ -763,7 +961,7 @@ export function UlyssesDashboard({
       await connection.confirmTransaction(sig, "confirmed");
       pushToast(
         "Withdrawal Confirmed",
-        `Withdrew $${withdrawAmount} ${activeCoin.symbol} to ${shortAddr(destPk.toBase58())}.`,
+        `Withdrew ${formatUsd(Number(withdrawAmount) || 0)} ${activeCoin.symbol} to ${shortAddr(destPk.toBase58())}.`,
         "success",
         sig
       );
@@ -822,45 +1020,68 @@ export function UlyssesDashboard({
   const splitTotalNum = Number(sendAmount) || 0;
   const splitSavedNum = (splitTotalNum * savingsPct) / 100;
   const splitNetNum = Math.max(0, splitTotalNum - splitSavedNum);
+  const showQuickstart =
+    connected && Boolean(vault) && totalSavedUi === 0 && !quickstartDismissed;
+
+  const activePoint =
+    hoveredPointIdx !== null
+      ? svgGeometry.pts[hoveredPointIdx]
+      : null;
 
   return (
     <div className="app-shell">
+      <a href="#dashboard-workspace" className="skip-link">
+        Skip to main content
+      </a>
+
       {mobileOpen && (
-        <div className="mobile-overlay" onClick={() => setMobileOpen(false)} />
+        <div
+          className="mobile-overlay"
+          aria-hidden="true"
+          onClick={() => setMobileOpen(false)}
+        />
       )}
 
       <aside
         className={`sidebar ${collapsed ? "collapsed" : ""} ${mobileOpen ? "mobile-open" : ""}`}
       >
-        <div className="brand">
+        <div className="brand" translate="no">
           <BrandMark />
           <b>ULYSSES</b>
         </div>
 
         <nav aria-label="Dashboard navigation">
-          {NAV_ITEMS.map((item) => (
-            <button
-              key={item.name}
-              type="button"
-              className={page === item.name ? "active" : ""}
-              onClick={() => {
-                setPage(item.name);
-                setMobileOpen(false);
-              }}
-              title={item.name}
-            >
-              <Icon name={item.icon} />
-              <span>{item.name}</span>
-              {item.name === "Notifications" && unreadCount > 0 && (
-                <em>{unreadCount}</em>
-              )}
-            </button>
+          {NAV_GROUPS.map((group) => (
+            <div className="nav-group" key={group.label}>
+              <div className="nav-group-label">{group.label}</div>
+              {group.items.map((item) => (
+                <button
+                  key={item.name}
+                  type="button"
+                  className={page === item.name ? "active" : ""}
+                  aria-current={page === item.name ? "page" : undefined}
+                  onClick={() => {
+                    setPage(item.name);
+                    setMobileOpen(false);
+                  }}
+                  title={collapsed ? item.name : undefined}
+                >
+                  <Icon name={item.icon} />
+                  <span>{item.name}</span>
+                  {item.name === "Notifications" && unreadCount > 0 && (
+                    <em aria-label={`${unreadCount} unread notifications`}>
+                      {unreadCount}
+                    </em>
+                  )}
+                </button>
+              ))}
+            </div>
           ))}
         </nav>
 
         <div className="sidebar-bottom">
           <div className={`monitor ${isPaused ? "paused" : ""}`}>
-            <span>
+            <span aria-hidden="true">
               <i />
             </span>
             <div>
@@ -873,11 +1094,12 @@ export function UlyssesDashboard({
             type="button"
             className="profile"
             onClick={() => setPage("Settings")}
+            aria-label="Open wallet settings"
           >
             <span>{publicKey ? publicKey.toBase58().slice(0, 2) : "SD"}</span>
             <div>
-              <b>{wallet?.adapter.name ?? "SolDevs Wallet"}</b>
-              <small>{shortAddr(publicKey?.toBase58())}</small>
+              <b>{wallet?.adapter.name ?? "Solana Wallet"}</b>
+              <small className="mono">{shortAddr(publicKey?.toBase58())}</small>
             </div>
             <Icon name="chevron" size={14} />
           </button>
@@ -886,9 +1108,10 @@ export function UlyssesDashboard({
             type="button"
             className="collapse-btn"
             onClick={() => setCollapsed((c) => !c)}
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
           >
             <span>{collapsed ? "Expand" : "Collapse sidebar"}</span>
-            <b>‹</b>
+            <b aria-hidden="true">‹</b>
           </button>
         </div>
       </aside>
@@ -899,12 +1122,14 @@ export function UlyssesDashboard({
             <button
               type="button"
               className="menu-btn"
+              aria-label="Open navigation menu"
               onClick={() => setMobileOpen(true)}
             >
               <Icon name="menu" />
             </button>
-            <div>
-              <span>Ulysses /</span>
+            <div className="breadcrumb" aria-label="Current location">
+              <span translate="no">Ulysses</span>
+              <span aria-hidden="true">/</span>
               <b>{page}</b>
             </div>
           </div>
@@ -915,31 +1140,36 @@ export function UlyssesDashboard({
             </Status>
             <Button
               variant="secondary"
+              size="sm"
+              icon="refresh"
               onClick={refreshOnchainState}
               disabled={loadingState}
             >
-              {loadingState ? "Syncing..." : "Refresh"}
+              {loadingState ? "Syncing…" : "Refresh"}
             </Button>
             {connected && publicKey ? (
               <button
                 type="button"
                 className="wallet"
                 onClick={() => setPage("Settings")}
+                aria-label="Manage connected wallet"
               >
-                <span className="phantom">
-                  {(wallet?.adapter.name ?? "P").slice(0, 1)}
+                <span className="phantom" aria-hidden="true">
+                  {(wallet?.adapter.name ?? "W").slice(0, 1)}
                 </span>
                 <b>{shortAddr(publicKey.toBase58())}</b>
               </button>
             ) : (
-              <Button onClick={() => setVisible(true)}>Connect Wallet</Button>
+              <Button size="sm" onClick={() => setVisible(true)}>
+                Connect Wallet
+              </Button>
             )}
           </div>
         </header>
 
         <main id="dashboard-workspace" tabIndex={-1}>
           {isPaused && (
-            <div className="paused-banner">
+            <div className="paused-banner" role="alert">
               <div>
                 <b>Emergency Firewall Pause Active:</b> Your onchain Rust
                 program is blocking all <code>split_send</code>,{" "}
@@ -947,6 +1177,7 @@ export function UlyssesDashboard({
               </div>
               <Button
                 variant="danger"
+                size="sm"
                 disabled={txBusy}
                 onClick={handleTogglePause}
               >
@@ -955,17 +1186,19 @@ export function UlyssesDashboard({
             </div>
           )}
 
-          {!vault && connected && (
-            <div className="notice" style={{ marginTop: 0, marginBottom: 20 }}>
+          {!vault && connected && !initialLoading && (
+            <div className="notice" style={{ marginTop: 0, marginBottom: 18 }}>
               <Icon name="info" />
               <div style={{ flex: 1 }}>
                 <b>No Onchain Vault Initialized Yet</b>
                 <p>
-                  Complete the 1-click onboarding wizard to deploy your personal{" "}
+                  Complete the guided setup to deploy your personal{" "}
                   <code>VaultConfig</code> PDA on Solana Devnet.
                 </p>
               </div>
-              <Button onClick={onOpenOnboarding}>Initialize Vault</Button>
+              <Button size="sm" onClick={onOpenOnboarding}>
+                Initialize Vault
+              </Button>
             </div>
           )}
 
@@ -974,20 +1207,25 @@ export function UlyssesDashboard({
             <>
               <div className="welcome">
                 <div>
-                  <p className="eyebrow">Solana Devnet · Live Vault</p>
-                  <h1>Welcome back</h1>
+                  <div className="welcome-title-row">
+                    <h1>Vault Overview</h1>
+                    <Status tone={isPaused ? "red" : "green"}>
+                      {isPaused ? "Paused Onchain" : `${savingsPct}% Auto-Save`}
+                    </Status>
+                  </div>
                   <p>
-                    Your onchain auto-savings, stablecoin vault, and firewall
-                    guardrails in one place.
+                    Real-time {activeCoin.symbol} savings balance, onchain
+                    firewall guardrails, and verified Devnet activity.
                   </p>
                 </div>
-                <div style={{ display: "flex", gap: 8 }}>
+                <div className="welcome-actions">
                   <Button
                     variant="secondary"
+                    icon="plus"
                     disabled={faucetBusy || !connected}
                     onClick={() => handleFaucet("USDC")}
                   >
-                    +500 Test USDC
+                    {faucetBusy ? "Minting…" : "+500 Test USDC"}
                   </Button>
                   <Button icon="send" onClick={() => setPage("Send & Save")}>
                     Send &amp; Auto-Save
@@ -995,24 +1233,128 @@ export function UlyssesDashboard({
                 </div>
               </div>
 
+              {showQuickstart && (
+                <section
+                  className="quickstart"
+                  aria-label="Quick start checklist"
+                >
+                  <div className="quickstart-head">
+                    <div>
+                      <b>Quick start on Solana Devnet</b>{" "}
+                      <span>
+                        — Test live auto-saving and onchain firewall protection
+                        in 3 steps
+                      </span>
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setQuickstartDismissed(true)}
+                    >
+                      Dismiss
+                    </Button>
+                  </div>
+                  <div className="quickstart-steps">
+                    <button
+                      type="button"
+                      className={`quickstart-step ${ownerBalanceUi > 0 ? "done" : ""}`}
+                      disabled={faucetBusy || ownerBalanceUi > 0}
+                      onClick={() => handleFaucet("USDC")}
+                    >
+                      <span className="quickstart-step-badge" aria-hidden="true">
+                        {ownerBalanceUi > 0 ? <Icon name="check" size={14} /> : "1"}
+                      </span>
+                      <div>
+                        <strong>
+                          {ownerBalanceUi > 0
+                            ? "Test wallet funded"
+                            : "Mint 500 Test USDC"}
+                        </strong>
+                        <small>
+                          {ownerBalanceUi > 0
+                            ? `${formatUsd(ownerBalanceUi)} ready in wallet`
+                            : "1-click Devnet stablecoin faucet"}
+                        </small>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="quickstart-step"
+                      onClick={() => setPage("Send & Save")}
+                    >
+                      <span className="quickstart-step-badge" aria-hidden="true">
+                        2
+                      </span>
+                      <div>
+                        <strong>Run atomic Split-Send</strong>
+                        <small>
+                          Auto-routes {savingsPct}% directly into your Vault PDA
+                        </small>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      className={`quickstart-step ${allowlist.length > 0 || delegatedUi > 0 ? "done" : ""}`}
+                      onClick={() => setPage("Savings Rules")}
+                    >
+                      <span className="quickstart-step-badge" aria-hidden="true">
+                        {allowlist.length > 0 || delegatedUi > 0 ? (
+                          <Icon name="check" size={14} />
+                        ) : (
+                          "3"
+                        )}
+                      </span>
+                      <div>
+                        <strong>Configure firewall &amp; delegation</strong>
+                        <small>
+                          Daily caps, allowlist PDAs, and instant pause
+                        </small>
+                      </div>
+                    </button>
+                  </div>
+                </section>
+              )}
+
               <div className="metrics">
                 <Metric
-                  label="Vault balance"
-                  value={`$${vaultBalanceUi.toFixed(2)}`}
-                  meta={`${activeCoin.symbol} · Onchain PDA`}
+                  variant="hero"
+                  label="Protected vault balance"
+                  value={formatUsd(vaultBalanceUi)}
+                  meta={
+                    <>
+                      {activeCoin.symbol} · Wallet:{" "}
+                      <span className="tnum">{formatUsd(ownerBalanceUi)}</span>
+                    </>
+                  }
                   icon="vault"
+                  loading={initialLoading}
                 />
                 <Metric
                   label="Lifetime auto-saved"
-                  value={`$${totalSavedUi.toFixed(2)}`}
-                  meta={`${vault?.savedTxCount ?? 0} confirmed saves`}
+                  value={formatUsd(totalSavedUi)}
+                  meta={`${vault?.savedTxCount ?? 0} confirmed ${(vault?.savedTxCount ?? 0) === 1 ? "save" : "saves"}`}
                   icon="swap"
+                  loading={initialLoading}
                 />
                 <Metric
-                  label="Savings rate"
+                  label="Active savings rate"
                   value={`${savingsPct}%`}
-                  meta={`Target: ${activeCoin.symbol} · Wallet: $${ownerBalanceUi.toFixed(2)}`}
+                  meta={`Target asset: ${activeCoin.symbol} (${activeCoin.isToken2022 ? "Token-2022" : "SPL"})`}
                   icon="sliders"
+                  loading={initialLoading}
+                  action={
+                    vault ? (
+                      <button
+                        type="button"
+                        className="metric-link-btn"
+                        onClick={() => setRateModalOpen(true)}
+                      >
+                        Edit
+                      </button>
+                    ) : undefined
+                  }
                 />
                 <Metric
                   label={
@@ -1020,15 +1362,18 @@ export function UlyssesDashboard({
                   }
                   value={
                     dailyLimitUi > 0
-                      ? `$${spentTodayUi.toFixed(0)} / $${dailyLimitUi.toFixed(0)}`
-                      : `$${delegatedUi.toFixed(2)}`
+                      ? `${formatUsdWhole(spentTodayUi)} / ${formatUsdWhole(dailyLimitUi)}`
+                      : formatUsd(delegatedUi)
                   }
                   meta={
                     dailyLimitUi > 0
-                      ? "Spent today vs. onchain limit"
+                      ? `${Math.round(dailyUtilizationPct)}% of 24h onchain limit used`
                       : "Approved auto-sweep allowance"
                   }
+                  progress={dailyLimitUi > 0 ? dailyUtilizationPct : undefined}
+                  progressTone={dailyBarTone}
                   icon="shield"
+                  loading={initialLoading}
                 />
               </div>
 
@@ -1036,26 +1381,108 @@ export function UlyssesDashboard({
                 <Card>
                   <div className="card-head">
                     <div>
-                      <h2>Savings growth</h2>
-                      <p>Confirmed onchain {activeCoin.symbol} vault balance</p>
+                      <h2>
+                        {chartMode === "live"
+                          ? "Savings balance"
+                          : "12-week savings projection"}
+                      </h2>
+                      <p>
+                        {chartMode === "live"
+                          ? `Confirmed onchain ${activeCoin.symbol} Vault PDA balance`
+                          : "Estimated trajectory based on your current onchain savings rate"}
+                      </p>
                     </div>
-                    <Status tone={isPaused ? "red" : "green"}>
-                      {isPaused ? "Paused" : "Protected"}
-                    </Status>
+                    <div
+                      className="tabs"
+                      role="tablist"
+                      aria-label="Chart mode"
+                    >
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={chartMode === "live"}
+                        className={chartMode === "live" ? "active" : ""}
+                        onClick={() => {
+                          setChartMode("live");
+                          setHoveredPointIdx(null);
+                        }}
+                      >
+                        Live Vault
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={chartMode === "projected"}
+                        className={chartMode === "projected" ? "active" : ""}
+                        onClick={() => {
+                          setChartMode("projected");
+                          setHoveredPointIdx(null);
+                        }}
+                      >
+                        12-Wk Projection
+                      </button>
+                    </div>
                   </div>
-                  <div className="chart-value">
-                    <strong>${vaultBalanceUi.toFixed(2)}</strong>
-                    <span>
-                      +{savingsPct}% saved automatically per outgoing tx
-                    </span>
+
+                  <div className="chart-toolbar">
+                    <div className="chart-value">
+                      <strong className="tnum">
+                        {formatUsd(chartData.headlineValue)}
+                      </strong>
+                      <span
+                        className={chartData.isEmpty ? "muted-delta" : ""}
+                      >
+                        {chartData.deltaLabel}
+                      </span>
+                    </div>
+
+                    {chartMode === "projected" && (
+                      <div
+                        className="chart-presets"
+                        aria-label="Weekly outgoing spend assumption"
+                      >
+                        {[100, 250, 500].map((amt) => (
+                          <button
+                            key={amt}
+                            type="button"
+                            className={
+                              weeklySpendPreset === amt ? "active" : ""
+                            }
+                            onClick={() => setWeeklySpendPreset(amt)}
+                          >
+                            ${amt}/wk
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                  <div className="chart">
-                    <div className="ylabels">
-                      <span>${Math.max(100, Math.round(vaultBalanceUi * 2))}</span>
-                      <span>${Math.max(50, Math.round(vaultBalanceUi))}</span>
+
+                  <div
+                    className="chart"
+                    onMouseLeave={() => setHoveredPointIdx(null)}
+                  >
+                    <div className="ylabels" aria-hidden="true">
+                      <span>{formatUsdWhole(chartData.maxVal)}</span>
+                      <span>{formatUsdWhole(chartData.maxVal / 2)}</span>
                       <span>$0</span>
                     </div>
-                    <svg viewBox="0 0 700 220" preserveAspectRatio="none">
+
+                    {activePoint && !chartData.isEmpty && (
+                      <div className="chart-tooltip tnum">
+                        <span>{activePoint.label}</span>
+                        <b>{formatUsd(activePoint.value)}</b>
+                      </div>
+                    )}
+
+                    <svg
+                      viewBox={`0 0 ${svgGeometry.W} ${svgGeometry.H}`}
+                      preserveAspectRatio="none"
+                      aria-label={
+                        chartMode === "live"
+                          ? "Confirmed vault savings chart"
+                          : "Projected 12-week savings chart"
+                      }
+                    >
                       <defs>
                         <linearGradient
                           id="ulysses-fill"
@@ -1066,25 +1493,79 @@ export function UlyssesDashboard({
                         >
                           <stop
                             offset="0"
-                            stopColor="#f29a7e"
-                            stopOpacity=".32"
+                            stopColor="#c85a3f"
+                            stopOpacity={chartMode === "projected" ? ".18" : ".24"}
                           />
                           <stop
                             offset="1"
-                            stopColor="#f29a7e"
+                            stopColor="#c85a3f"
                             stopOpacity="0"
                           />
                         </linearGradient>
                       </defs>
-                      <path
-                        className="area"
-                        d="M0 192 C70 184 92 164 145 170 S230 126 285 137 S375 104 420 110 S510 68 565 78 S650 34 700 38 V220H0Z"
-                      />
-                      <path
-                        className="line"
-                        d="M0 192 C70 184 92 164 145 170 S230 126 285 137 S375 104 420 110 S510 68 565 78 S650 34 700 38"
-                      />
+                      {!chartData.isEmpty && (
+                        <>
+                          <path className="area" d={svgGeometry.areaPath} />
+                          <path
+                            className={`line ${chartMode === "projected" ? "line-projected" : ""}`}
+                            d={svgGeometry.linePath}
+                          />
+                          {svgGeometry.pts.map((pt, idx) => (
+                            <circle
+                              key={pt.label}
+                              className="chart-point"
+                              cx={pt.x}
+                              cy={pt.y}
+                              r={hoveredPointIdx === idx ? 5.5 : 3.5}
+                              onMouseEnter={() => setHoveredPointIdx(idx)}
+                            />
+                          ))}
+                        </>
+                      )}
                     </svg>
+
+                    {chartData.isEmpty && (
+                      <div className="chart-empty-overlay">
+                        <b>No onchain saves recorded yet</b>
+                        <p>
+                          Your vault starts cleanly at $0.00. Run a Split-Send
+                          to watch real confirmed balances build here—or preview
+                          your 12-week projection.
+                        </p>
+                        <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
+                          {ownerBalanceUi <= 0 ? (
+                            <Button
+                              size="sm"
+                              disabled={faucetBusy || !connected}
+                              onClick={() => handleFaucet("USDC")}
+                            >
+                              {faucetBusy ? "Minting…" : "Mint 500 Test USDC"}
+                            </Button>
+                          ) : (
+                            <Button
+                              size="sm"
+                              icon="send"
+                              onClick={() => setPage("Send & Save")}
+                            >
+                              Send &amp; Auto-Save
+                            </Button>
+                          )}
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setChartMode("projected")}
+                          >
+                            Preview 12-Wk Projection
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="xlabels" aria-hidden="true">
+                      {chartData.points.map((pt) => (
+                        <span key={pt.label}>{pt.label}</span>
+                      ))}
+                    </div>
                   </div>
                 </Card>
 
@@ -1095,10 +1576,15 @@ export function UlyssesDashboard({
                         <h2>{goalName}</h2>
                         <p>Target savings goal</p>
                       </div>
-                      <Status tone="purple">{goalPct}%</Status>
+                      <Status tone={goalPct >= 100 ? "green" : "accent"}>
+                        {goalPct}%
+                      </Status>
                     </div>
                     <div className="goal-ring">
-                      <svg viewBox="0 0 120 120">
+                      <svg
+                        viewBox="0 0 120 120"
+                        aria-label={`${goalPct}% of ${goalName} funded`}
+                      >
                         <circle cx="60" cy="60" r="50" />
                         <circle
                           className="ring"
@@ -1106,28 +1592,31 @@ export function UlyssesDashboard({
                           cy="60"
                           r="50"
                           style={{
-                            strokeDashoffset: 314 - (314 * goalPct) / 100,
+                            strokeDashoffset: 314.16 - (314.16 * goalPct) / 100,
+                            strokeOpacity: goalPct > 0 ? 1 : 0,
                           }}
                         />
                       </svg>
                       <div>
-                        <b>{goalPct}%</b>
+                        <b className="tnum">{goalPct}%</b>
                         <span>funded</span>
                       </div>
                     </div>
                     <dl>
                       <div>
                         <dt>Saved</dt>
-                        <dd>${vaultBalanceUi.toFixed(2)}</dd>
+                        <dd>{formatUsd(vaultBalanceUi)}</dd>
                       </div>
                       <div>
                         <dt>Target</dt>
-                        <dd>${targetAmount.toLocaleString()}</dd>
+                        <dd>{formatUsdWhole(targetAmount)}</dd>
                       </div>
                       <div>
                         <dt>Remaining</dt>
                         <dd>
-                          ${Math.max(0, targetAmount - vaultBalanceUi).toFixed(0)}
+                          {formatUsdWhole(
+                            Math.max(0, targetAmount - vaultBalanceUi)
+                          )}
                         </dd>
                       </div>
                     </dl>
@@ -1141,16 +1630,21 @@ export function UlyssesDashboard({
                       </div>
                       <Status tone="green">Open</Status>
                     </div>
-                    <div style={{ textAlign: "center", padding: "34px 0" }}>
-                      <small style={{ color: "#8b8f90" }}>
+                    <div style={{ textAlign: "center", padding: "32px 0" }}>
+                      <small style={{ color: "var(--text-muted)" }}>
                         Withdrawable balance
                       </small>
                       <strong
-                        style={{ display: "block", fontSize: 30, marginTop: 6 }}
+                        className="tnum"
+                        style={{
+                          display: "block",
+                          fontSize: "1.9rem",
+                          marginTop: 6,
+                        }}
                       >
-                        ${vaultBalanceUi.toFixed(2)}
+                        {formatUsd(vaultBalanceUi)}
                       </strong>
-                      <small style={{ color: "#8b8f90" }}>
+                      <small style={{ color: "var(--text-muted)" }}>
                         {activeCoin.symbol}
                       </small>
                     </div>
@@ -1173,37 +1667,56 @@ export function UlyssesDashboard({
                       className="text-btn"
                       onClick={() => setPage("Transactions")}
                     >
-                      View all →
+                      View all
                     </button>
                   </div>
                   <div className="activity">
                     {onchainActivity.length === 0 ? (
-                      <p style={{ padding: "18px 0" }}>
-                        No vault transactions yet. Try{" "}
-                        <b>Send &amp; Save</b> to execute your first atomic{" "}
-                        <code>split_send</code>.
-                      </p>
+                      <div className="activity-empty">
+                        <p>
+                          No vault transactions yet. Run an atomic{" "}
+                          <code>split_send</code> or delegated{" "}
+                          <code>auto_sweep</code> to record your first onchain
+                          save.
+                        </p>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          icon="send"
+                          onClick={() => setPage("Send & Save")}
+                        >
+                          Open Send &amp; Save
+                        </Button>
+                      </div>
                     ) : (
-                      onchainActivity.slice(0, 4).map((t, i) => (
-                        <div
+                      onchainActivity.slice(0, 4).map((t) => (
+                        <button
+                          type="button"
                           className="activity-row"
                           key={t.signature}
                           onClick={() => setSelectedTx(t)}
-                          style={{ cursor: "pointer" }}
                         >
-                          <span className={`txicon t${i}`}>
-                            <Icon name="swap" size={16} />
+                          <span
+                            className={`txicon ${t.tone === "red" ? "failed" : ""}`}
+                            aria-hidden="true"
+                          >
+                            <Icon
+                              name={t.tone === "red" ? "shield" : "swap"}
+                              size={15}
+                            />
                           </span>
                           <div>
                             <b>{t.title}</b>
                             <small>{t.date}</small>
                           </div>
                           <div className="activity-amount">
-                            <b>{t.amount}</b>
+                            <b className="mono" style={{ fontSize: 12 }}>
+                              {t.amount}
+                            </b>
                             <small>{t.contribution}</small>
                           </div>
                           <Status tone={t.tone}>{t.status}</Status>
-                        </div>
+                        </button>
                       ))
                     )}
                   </div>
@@ -1231,7 +1744,7 @@ export function UlyssesDashboard({
                         <Icon name={icon} />
                         {label}
                       </span>
-                      <b>→</b>
+                      <b aria-hidden="true">›</b>
                     </button>
                   ))}
                 </Card>
@@ -1244,11 +1757,10 @@ export function UlyssesDashboard({
             <>
               <div className="page-intro">
                 <div>
-                  <p className="eyebrow">Onchain PDA Vault</p>
                   <h1>My Savings</h1>
                   <p>
                     Verified stablecoin vault balance controlled by your Rust
-                    program.
+                    program on Solana Devnet.
                   </p>
                 </div>
                 {vault && (
@@ -1272,10 +1784,11 @@ export function UlyssesDashboard({
                     </Status>
                   </span>
                   <strong>
-                    ${vaultBalanceUi.toFixed(2)} <em>{activeCoin.symbol}</em>
+                    {formatUsd(vaultBalanceUi)} <em>{activeCoin.symbol}</em>
                   </strong>
                   <p>
-                    Wallet balance: ${ownerBalanceUi.toFixed(2)}{" "}
+                    Wallet balance:{" "}
+                    <span className="tnum">{formatUsd(ownerBalanceUi)}</span>{" "}
                     {activeCoin.symbol} · {savingsPct}% auto-save enabled
                   </p>
                 </div>
@@ -1285,12 +1798,17 @@ export function UlyssesDashboard({
                   {vault && (
                     <button
                       type="button"
+                      aria-label="Copy Vault PDA address"
                       onClick={() => {
                         navigator.clipboard.writeText(vault.address.toBase58());
-                        pushToast("Copied", "Vault PDA copied to clipboard.", "info");
+                        pushToast(
+                          "Copied",
+                          "Vault PDA copied to clipboard.",
+                          "info"
+                        );
                       }}
                     >
-                      <Icon name="copy" size={15} />
+                      <Icon name="copy" size={14} />
                     </button>
                   )}
                 </div>
@@ -1315,7 +1833,7 @@ export function UlyssesDashboard({
                       disabled={faucetBusy || !connected}
                       onClick={() => handleFaucet("USDC")}
                     >
-                      {faucetBusy ? "Minting..." : "Mint 500 MockUSDC"}
+                      {faucetBusy ? "Minting…" : "Mint 500 MockUSDC"}
                     </Button>
                     <Button
                       variant="secondary"
@@ -1337,11 +1855,15 @@ export function UlyssesDashboard({
                   <dl className="info-list">
                     <div>
                       <dt>Program ID</dt>
-                      <dd>{shortAddr(AUTOSAVE_PROGRAM_ID.toBase58())}</dd>
+                      <dd className="mono">
+                        {shortAddr(AUTOSAVE_PROGRAM_ID.toBase58())}
+                      </dd>
                     </div>
                     <div>
                       <dt>Vault Token Account</dt>
-                      <dd>{shortAddr(summary?.vaultTokenAccount?.toBase58())}</dd>
+                      <dd className="mono">
+                        {shortAddr(summary?.vaultTokenAccount?.toBase58())}
+                      </dd>
                     </div>
                     <div>
                       <dt>Target Stablecoin</dt>
@@ -1349,8 +1871,8 @@ export function UlyssesDashboard({
                     </div>
                     <div>
                       <dt>Delegated Auto-Sweep Allowance</dt>
-                      <dd>
-                        ${delegatedUi.toFixed(2)} {activeCoin.symbol}
+                      <dd className="tnum">
+                        {formatUsd(delegatedUi)} {activeCoin.symbol}
                       </dd>
                     </div>
                   </dl>
@@ -1359,12 +1881,11 @@ export function UlyssesDashboard({
             </>
           )}
 
-          {/* 3. SEND & SAVE (CORE MVP FLOW) */}
+          {/* 3. SEND & SAVE */}
           {page === "Send & Save" && (
             <>
               <div className="page-intro">
                 <div>
-                  <p className="eyebrow">Atomic Auto-Save &amp; Pre-Sign Guard</p>
                   <h1>Send &amp; Auto-Save</h1>
                   <p>
                     Simulate transfers through your onchain firewall before
@@ -1373,7 +1894,9 @@ export function UlyssesDashboard({
                   </p>
                 </div>
                 <Status tone={isPaused ? "red" : "green"}>
-                  {isPaused ? "Blocked: Vault Paused" : `${savingsPct}% Auto-Save`}
+                  {isPaused
+                    ? "Blocked: Vault Paused"
+                    : `${savingsPct}% Auto-Save`}
                 </Status>
               </div>
 
@@ -1387,13 +1910,21 @@ export function UlyssesDashboard({
                       </p>
                     </div>
                     <Status tone="blue">
-                      Wallet: ${ownerBalanceUi.toFixed(2)}
+                      Wallet: {formatUsd(ownerBalanceUi)}
                     </Status>
                   </div>
 
                   {allowlist.length > 0 && (
                     <div style={{ marginTop: 14 }}>
-                      <span className="eyebrow">Trusted Allowlist Quick-Pick</span>
+                      <small
+                        style={{
+                          fontSize: 12,
+                          fontWeight: 600,
+                          color: "var(--text-secondary)",
+                        }}
+                      >
+                        Trusted Allowlist Quick-Pick
+                      </small>
                       <div className="chips" style={{ marginTop: 8 }}>
                         {allowlist.map((entry) => (
                           <button
@@ -1409,7 +1940,8 @@ export function UlyssesDashboard({
                             }
                           >
                             <Icon name="shield" size={13} />
-                            {entry.label} ({shortAddr(entry.recipient.toBase58())})
+                            {entry.label} ({shortAddr(entry.recipient.toBase58())}
+                            )
                           </button>
                         ))}
                       </div>
@@ -1419,9 +1951,14 @@ export function UlyssesDashboard({
                   <label className="ulysses-field">
                     Recipient Solana Address (defaults to self if blank)
                     <input
+                      name="recipient"
+                      autoComplete="off"
+                      spellCheck={false}
                       value={sendRecipient}
                       onChange={(e) => setSendRecipient(e.target.value)}
-                      placeholder={publicKey?.toBase58() ?? "Enter Solana address"}
+                      placeholder={
+                        publicKey?.toBase58() ?? "Enter Solana address…"
+                      }
                     />
                   </label>
 
@@ -1430,7 +1967,9 @@ export function UlyssesDashboard({
                     <div className="amount-input">
                       <span>$</span>
                       <input
+                        name="sendAmount"
                         type="number"
+                        inputMode="decimal"
                         min="0"
                         value={sendAmount}
                         onChange={(e) => {
@@ -1444,25 +1983,26 @@ export function UlyssesDashboard({
 
                   <div className="form-summary">
                     <span>
-                      Sent to recipient <b>${splitNetNum.toFixed(2)}</b>
+                      Sent to recipient <b>{formatUsd(splitNetNum)}</b>
                     </span>
                     <span>
                       Auto-saved to Vault ({savingsPct}%){" "}
-                      <b style={{ color: "#367a57" }}>
-                        +${splitSavedNum.toFixed(2)} {activeCoin.symbol}
+                      <b style={{ color: "var(--success)" }}>
+                        +{formatUsd(splitSavedNum)} {activeCoin.symbol}
                       </b>
                     </span>
                     <span>
                       Daily firewall usage{" "}
                       <b>
-                        ${spentTodayUi.toFixed(2)} /{" "}
-                        {dailyLimitUi > 0 ? `$${dailyLimitUi.toFixed(2)}` : "∞"}
+                        {formatUsd(spentTodayUi)} /{" "}
+                        {dailyLimitUi > 0 ? formatUsd(dailyLimitUi) : "∞"}
                       </b>
                     </span>
                   </div>
 
                   {sendSim && (
                     <div
+                      role="status"
                       className={`notice ${sendSim.safeToSign ? "success-notice" : "error-notice"}`}
                       style={{ marginBottom: 16 }}
                     >
@@ -1474,7 +2014,9 @@ export function UlyssesDashboard({
                             : "Blocked by Pre-Sign Firewall"}
                         </b>
                         <p>
-                          {sendSim.summary} ({sendSim.unitsConsumed} CU)
+                          {sendSim.summary} (
+                          <span className="mono">{sendSim.unitsConsumed}</span>{" "}
+                          CU)
                         </p>
                       </div>
                     </div>
@@ -1487,14 +2029,14 @@ export function UlyssesDashboard({
                       disabled={simBusy || !vault}
                       onClick={handleSimulateSplitSend}
                     >
-                      {simBusy ? "Simulating..." : "Pre-Sign Simulate"}
+                      {simBusy ? "Simulating…" : "Pre-Sign Simulate"}
                     </Button>
                     <Button
                       icon="send"
                       disabled={txBusy || !vault}
                       onClick={handleSplitSend}
                     >
-                      {txBusy ? "Confirming..." : "Sign & Split-Send"}
+                      {txBusy ? "Confirming…" : "Sign & Split-Send"}
                     </Button>
                   </div>
                 </Card>
@@ -1504,15 +2046,16 @@ export function UlyssesDashboard({
                     <div>
                       <h2>External Wallet Auto-Sweep Demo</h2>
                       <p>
-                        Detects an outgoing tx via <code>/api/webhooks/helius</code>{" "}
-                        &amp; executes delegated <code>auto_sweep</code>
+                        Detects an outgoing tx via{" "}
+                        <code>/api/webhooks/helius</code> &amp; executes
+                        delegated <code>auto_sweep</code>
                       </p>
                     </div>
                     <Status
                       tone={
                         webhookStatus?.connected && webhookStatus.watching
                           ? "green"
-                          : "purple"
+                          : "accent"
                       }
                     >
                       {webhookStatus?.connected && webhookStatus.watching
@@ -1525,8 +2068,8 @@ export function UlyssesDashboard({
                     Demonstrates how external wallet activity triggers your{" "}
                     <b>{savingsPct}%</b> deduction using your capped SPL Token
                     delegate allowance (currently{" "}
-                    <b>
-                      ${delegatedUi.toFixed(2)} {activeCoin.symbol}
+                    <b className="tnum">
+                      {formatUsd(delegatedUi)} {activeCoin.symbol}
                     </b>
                     ).
                   </p>
@@ -1536,7 +2079,9 @@ export function UlyssesDashboard({
                     <div className="amount-input">
                       <span>$</span>
                       <input
+                        name="sweepAmount"
                         type="number"
+                        inputMode="decimal"
                         min="1"
                         value={sweepAmount}
                         onChange={(e) => setSweepAmount(e.target.value)}
@@ -1548,8 +2093,11 @@ export function UlyssesDashboard({
                   <div className="form-summary">
                     <span>
                       Calculated savings deduction ({savingsPct}%){" "}
-                      <b style={{ color: "#367a57" }}>
-                        +${(((Number(sweepAmount) || 0) * savingsPct) / 100).toFixed(2)}{" "}
+                      <b style={{ color: "var(--success)" }}>
+                        +
+                        {formatUsd(
+                          ((Number(sweepAmount) || 0) * savingsPct) / 100
+                        )}{" "}
                         {activeCoin.symbol}
                       </b>
                     </span>
@@ -1566,10 +2114,23 @@ export function UlyssesDashboard({
                         onClick={handleRegisterWebhook}
                       >
                         {webhookBusy
-                          ? "Enrolling..."
+                          ? "Enrolling…"
                           : "Watch Wallet on Helius"}
                       </Button>
                     )}
+                    {DEFAULT_SWEEPER_PUBKEY &&
+                      vault &&
+                      !vault.sweeperAuthority.equals(DEFAULT_SWEEPER_PUBKEY) && (
+                        <Button
+                          variant="secondary"
+                          disabled={txBusy}
+                          onClick={handleAuthorizeRelayer}
+                        >
+                          {txBusy
+                            ? "Authorizing…"
+                            : "Authorize Relayer Auto-Sweep"}
+                        </Button>
+                      )}
                     {delegatedUi <= 0 && (
                       <Button
                         variant="secondary"
@@ -1584,7 +2145,7 @@ export function UlyssesDashboard({
                       disabled={txBusy || !vault}
                       onClick={handleTestAutoSweep}
                     >
-                      {txBusy ? "Sweeping..." : "Run Live Auto-Sweep"}
+                      {txBusy ? "Sweeping…" : "Run Live Auto-Sweep"}
                     </Button>
                   </div>
                 </Card>
@@ -1597,19 +2158,63 @@ export function UlyssesDashboard({
             <>
               <div className="page-intro">
                 <div>
-                  <p className="eyebrow">Solana Devnet Ledger</p>
                   <h1>Transactions</h1>
                   <p>
                     Live confirmed transactions on your{" "}
-                    <code>autosave_vault</code> PDA fetched via Helius Devnet RPC.
+                    <code>autosave_vault</code> PDA fetched via Helius Devnet
+                    RPC.
                   </p>
                 </div>
-                <Button variant="secondary" onClick={refreshOnchainState}>
-                  Sync Devnet Ledger
+                <Button
+                  variant="secondary"
+                  icon="refresh"
+                  onClick={refreshOnchainState}
+                  disabled={loadingState}
+                >
+                  {loadingState ? "Syncing…" : "Sync Devnet Ledger"}
                 </Button>
               </div>
 
               <Card className="table-card">
+                <div className="table-tools">
+                  <label className="search">
+                    <Icon name="search" size={15} />
+                    <input
+                      type="search"
+                      aria-label="Search transactions by signature or status"
+                      spellCheck={false}
+                      autoComplete="off"
+                      placeholder="Filter by signature or date…"
+                      value={txQuery}
+                      onChange={(e) => setTxQuery(e.target.value)}
+                    />
+                  </label>
+                  <div
+                    className="filter-tabs"
+                    role="tablist"
+                    aria-label="Filter transactions"
+                  >
+                    {(
+                      [
+                        ["all", `All (${onchainActivity.length})`],
+                        ["confirmed", `Confirmed (${confirmedCount})`],
+                        ["failed", `Blocked / Failed (${failedCount})`],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        role="tab"
+                        aria-selected={txFilter === id}
+                        className={txFilter === id ? "active" : ""}
+                        onClick={() => setTxFilter(id)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 <div className="table-wrap">
                   <table>
                     <thead>
@@ -1623,25 +2228,34 @@ export function UlyssesDashboard({
                       </tr>
                     </thead>
                     <tbody>
-                      {onchainActivity.length === 0 ? (
+                      {filteredActivity.length === 0 ? (
                         <tr>
-                          <td colSpan={6} style={{ textAlign: "center", padding: 28 }}>
-                            No Devnet transactions recorded yet for this Vault PDA.
+                          <td
+                            colSpan={6}
+                            style={{
+                              textAlign: "center",
+                              padding: 32,
+                              color: "var(--text-secondary)",
+                            }}
+                          >
+                            {onchainActivity.length === 0
+                              ? "No Devnet transactions recorded yet for this Vault PDA."
+                              : "No transactions match your current filter."}
                           </td>
                         </tr>
                       ) : (
-                        onchainActivity.map((t) => (
+                        filteredActivity.map((t) => (
                           <tr
                             key={t.signature}
                             onClick={() => setSelectedTx(t)}
                           >
                             <td>
                               <b>{t.title}</b>
-                              <small>{t.signature.slice(0, 22)}...</small>
+                              <small>{t.signature.slice(0, 24)}…</small>
                             </td>
                             <td>{t.type}</td>
-                            <td>{t.date}</td>
-                            <td>{t.contribution}</td>
+                            <td className="tnum">{t.date}</td>
+                            <td className="tnum">{t.contribution}</td>
                             <td>
                               <Status tone={t.tone}>{t.status}</Status>
                             </td>
@@ -1651,7 +2265,12 @@ export function UlyssesDashboard({
                                 target="_blank"
                                 rel="noreferrer"
                                 onClick={(e) => e.stopPropagation()}
-                                style={{ textDecoration: "underline" }}
+                                style={{
+                                  textDecoration: "underline",
+                                  textUnderlineOffset: 3,
+                                  color: "var(--text-primary)",
+                                  fontWeight: 500,
+                                }}
                               >
                                 Open ↗
                               </a>
@@ -1671,8 +2290,7 @@ export function UlyssesDashboard({
             <>
               <div className="page-intro">
                 <div>
-                  <p className="eyebrow">Automation &amp; Onchain Firewall</p>
-                  <h1>Savings Rules &amp; Security</h1>
+                  <h1>Savings Rules &amp; Firewall</h1>
                   <p>
                     Every rule below is enforced directly onchain by your Rust
                     program on Solana Devnet.
@@ -1697,9 +2315,11 @@ export function UlyssesDashboard({
                   </h2>
                   <p>
                     Daily firewall cap:{" "}
-                    {dailyLimitUi > 0
-                      ? `$${dailyLimitUi.toFixed(2)} ${activeCoin.symbol} ($${spentTodayUi.toFixed(2)} used today)`
-                      : "Unlimited"}
+                    <b className="tnum">
+                      {dailyLimitUi > 0
+                        ? `${formatUsd(dailyLimitUi)} ${activeCoin.symbol} (${formatUsd(spentTodayUi)} used today)`
+                        : "Unlimited"}
+                    </b>
                   </p>
                 </div>
                 <Button
@@ -1744,22 +2364,19 @@ export function UlyssesDashboard({
                       <p>Maximum allowance your Vault PDA can auto-sweep</p>
                     </div>
                     <Status tone={delegatedUi > 0 ? "green" : "gray"}>
-                      ${delegatedUi.toFixed(2)} remaining
+                      {formatUsd(delegatedUi)} remaining
                     </Status>
                   </div>
                   <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
                     <input
+                      aria-label="SPL delegate cap amount"
+                      className="field-input tnum"
                       type="number"
+                      inputMode="decimal"
                       min="1"
                       value={delegateCapInput}
                       onChange={(e) => setDelegateCapInput(e.target.value)}
-                      style={{
-                        flex: 1,
-                        height: 39,
-                        border: "1px solid #dcddda",
-                        borderRadius: 10,
-                        padding: "0 12px",
-                      }}
+                      style={{ flex: 1 }}
                     />
                     <Button
                       disabled={txBusy || !vault}
@@ -1799,26 +2416,20 @@ export function UlyssesDashboard({
                   }}
                 >
                   <input
-                    placeholder="Label (e.g. Landlord)"
+                    aria-label="Trusted recipient label"
+                    className="field-input"
+                    placeholder="Label (e.g. Landlord)…"
                     value={newAllowlistLabel}
                     onChange={(e) => setNewAllowlistLabel(e.target.value)}
-                    style={{
-                      height: 39,
-                      border: "1px solid #dcddda",
-                      borderRadius: 10,
-                      padding: "0 12px",
-                    }}
                   />
                   <input
-                    placeholder="Solana recipient address"
+                    aria-label="Solana recipient address"
+                    className="field-input mono"
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder="Solana recipient address…"
                     value={newAllowlistAddr}
                     onChange={(e) => setNewAllowlistAddr(e.target.value)}
-                    style={{
-                      height: 39,
-                      border: "1px solid #dcddda",
-                      borderRadius: 10,
-                      padding: "0 12px",
-                    }}
                   />
                   <Button
                     disabled={txBusy || !vault || !newAllowlistAddr.trim()}
@@ -1831,18 +2442,25 @@ export function UlyssesDashboard({
                 <dl className="info-list" style={{ marginTop: 16 }}>
                   {allowlist.length === 0 ? (
                     <p style={{ padding: "12px 0" }}>
-                      No allowlisted addresses yet.
+                      No allowlisted addresses yet. Add a trusted recipient for
+                      1-click selection on Send &amp; Save.
                     </p>
                   ) : (
                     allowlist.map((item) => (
                       <div key={item.address.toBase58()}>
                         <dt>
-                          <b style={{ color: "#15191c" }}>{item.label}</b> ·{" "}
-                          {shortAddr(item.recipient.toBase58())}
+                          <b style={{ color: "var(--text-primary)" }}>
+                            {item.label}
+                          </b>{" "}
+                          ·{" "}
+                          <span className="mono">
+                            {shortAddr(item.recipient.toBase58())}
+                          </span>
                         </dt>
                         <dd>
                           <Button
                             variant="danger"
+                            size="sm"
                             disabled={txBusy}
                             onClick={() => handleRemoveAllowlist(item.recipient)}
                           >
@@ -1862,7 +2480,6 @@ export function UlyssesDashboard({
             <>
               <div className="page-intro">
                 <div>
-                  <p className="eyebrow">Vault Transfers</p>
                   <h1>Withdrawals</h1>
                   <p>
                     Withdraw saved {activeCoin.symbol} from your Vault PDA under
@@ -1873,32 +2490,32 @@ export function UlyssesDashboard({
 
               <div className="two-col">
                 <Card>
-                  <span className="big-icon">
-                    <Icon name="vault" size={22} />
+                  <span className="big-icon" aria-hidden="true">
+                    <Icon name="vault" size={20} />
                   </span>
                   <Status tone={isPaused ? "red" : "green"}>
                     {isPaused
                       ? "Paused · Withdrawals Blocked"
                       : `${mode} Savings · Live Balance`}
                   </Status>
-                  <h2 style={{ fontSize: 24, marginTop: 14 }}>
-                    ${vaultBalanceUi.toFixed(2)} {activeCoin.symbol}
+                  <h2
+                    className="tnum"
+                    style={{ fontSize: "1.6rem", marginTop: 14 }}
+                  >
+                    {formatUsd(vaultBalanceUi)} {activeCoin.symbol}
                   </h2>
                   <p style={{ marginTop: 6 }}>
                     Remaining daily firewall limit:{" "}
-                    <b>
+                    <b className="tnum">
                       {dailyLimitUi > 0
-                        ? `$${Math.max(0, dailyLimitUi - spentTodayUi).toFixed(2)}`
+                        ? formatUsd(Math.max(0, dailyLimitUi - spentTodayUi))
                         : "Unlimited"}
                     </b>
                   </p>
                   <div style={{ marginTop: 18 }}>
                     <Progress
-                      value={
-                        dailyLimitUi > 0
-                          ? Math.min(100, (spentTodayUi / dailyLimitUi) * 100)
-                          : 0
-                      }
+                      value={dailyUtilizationPct}
+                      tone={dailyBarTone}
                     />
                   </div>
                 </Card>
@@ -1914,9 +2531,12 @@ export function UlyssesDashboard({
                   <label className="ulysses-field">
                     Destination wallet (defaults to connected wallet)
                     <input
+                      name="withdrawDest"
+                      autoComplete="off"
+                      spellCheck={false}
                       value={withdrawDest}
                       onChange={(e) => setWithdrawDest(e.target.value)}
-                      placeholder={publicKey?.toBase58() ?? ""}
+                      placeholder={publicKey?.toBase58() ?? "Solana wallet…"}
                     />
                   </label>
 
@@ -1925,7 +2545,9 @@ export function UlyssesDashboard({
                     <div className="amount-input">
                       <span>$</span>
                       <input
+                        name="withdrawAmount"
                         type="number"
+                        inputMode="decimal"
                         min="0"
                         value={withdrawAmount}
                         onChange={(e) => {
@@ -1939,9 +2561,12 @@ export function UlyssesDashboard({
 
                   {withdrawSim && (
                     <div
+                      role="status"
                       className={`notice ${withdrawSim.safeToSign ? "success-notice" : "error-notice"}`}
                     >
-                      <Icon name={withdrawSim.safeToSign ? "check" : "shield"} />
+                      <Icon
+                        name={withdrawSim.safeToSign ? "check" : "shield"}
+                      />
                       <div>
                         <b>
                           {withdrawSim.safeToSign
@@ -1960,14 +2585,14 @@ export function UlyssesDashboard({
                       disabled={simBusy || !vault}
                       onClick={() => handleWithdraw(true)}
                     >
-                      {simBusy ? "Simulating..." : "Simulate First"}
+                      {simBusy ? "Simulating…" : "Simulate First"}
                     </Button>
                     <Button
                       icon="arrow"
                       disabled={txBusy || !vault}
                       onClick={() => handleWithdraw(false)}
                     >
-                      {txBusy ? "Confirming..." : "Sign & Withdraw"}
+                      {txBusy ? "Confirming…" : "Sign & Withdraw"}
                     </Button>
                   </div>
                 </Card>
@@ -1980,14 +2605,13 @@ export function UlyssesDashboard({
             <>
               <div className="page-intro">
                 <div>
-                  <p className="eyebrow">Gemini-Powered Plain-English Advisor</p>
                   <h1>AI Money Coach</h1>
                   <p>
                     Reads your live Solana Devnet vault metrics and gives clear
                     guidance—never signs transactions without your approval.
                   </p>
                 </div>
-                <Status tone="purple">Gemini Live Sync</Status>
+                <Status tone="accent">Gemini Live Sync</Status>
               </div>
 
               <div className="coach-layout">
@@ -1995,15 +2619,15 @@ export function UlyssesDashboard({
                   <div className="card-head">
                     <div>
                       <h2>Ask Ulysses Coach</h2>
-                      <p>
-                        Context synced: ${vaultBalanceUi.toFixed(2)}{" "}
+                      <p className="tnum">
+                        Context synced: {formatUsd(vaultBalanceUi)}{" "}
                         {activeCoin.symbol} · {savingsPct}% rate ·{" "}
                         {isPaused ? "Paused" : "Active"}
                       </p>
                     </div>
                   </div>
 
-                  <div className="coach-messages">
+                  <div className="coach-messages" aria-live="polite">
                     {coachMessages.map((msg, idx) => (
                       <div
                         key={idx}
@@ -2015,8 +2639,8 @@ export function UlyssesDashboard({
                             style={{
                               display: "block",
                               marginTop: 6,
-                              opacity: 0.65,
-                              fontSize: 10,
+                              opacity: 0.72,
+                              fontSize: 11,
                             }}
                           >
                             Powered by {msg.provider} · Requires wallet approval
@@ -2026,7 +2650,7 @@ export function UlyssesDashboard({
                     ))}
                     {coachLoading && (
                       <div className="coach-bubble assistant">
-                        Thinking with your live Devnet vault data...
+                        Analyzing your live Devnet vault data…
                       </div>
                     )}
                   </div>
@@ -2039,9 +2663,10 @@ export function UlyssesDashboard({
                     }}
                   >
                     <input
+                      aria-label="Ask Ulysses AI Coach a question"
                       value={coachInput}
                       onChange={(e) => setCoachInput(e.target.value)}
-                      placeholder="Ask about your savings pace, goal, or firewall safety..."
+                      placeholder="Ask about your savings pace, goal, or firewall safety…"
                     />
                     <Button
                       type="submit"
@@ -2060,17 +2685,24 @@ export function UlyssesDashboard({
                       <p>Tap to ask with live vault context</p>
                     </div>
                   </div>
-                  <div className="chips" style={{ flexDirection: "column", alignItems: "stretch" }}>
+                  <div
+                    className="chips"
+                    style={{ flexDirection: "column", alignItems: "stretch" }}
+                  >
                     {[
                       "How is my savings vault doing right now?",
-                      `How many transactions until I reach $${targetAmount} at ${savingsPct}%?`,
+                      `How many transactions until I reach ${formatUsdWhole(targetAmount)} at ${savingsPct}%?`,
                       "Explain how my onchain firewall protects me from scams.",
                       "Should I raise my savings rate or adjust my daily cap?",
                     ].map((prompt) => (
                       <button
                         key={prompt}
                         type="button"
-                        style={{ textAlign: "left", borderRadius: 12, padding: "10px 12px" }}
+                        style={{
+                          textAlign: "left",
+                          borderRadius: 10,
+                          padding: "10px 12px",
+                        }}
                         onClick={() => handleAskCoach(prompt)}
                       >
                         {prompt}
@@ -2087,14 +2719,19 @@ export function UlyssesDashboard({
             <>
               <div className="page-intro">
                 <div>
-                  <p className="eyebrow">Activity &amp; Firewall Alerts</p>
                   <h1>Notifications</h1>
-                  <p>Live updates from your Solana Devnet transactions and firewall.</p>
+                  <p>
+                    Live updates from your Solana Devnet transactions and
+                    firewall.
+                  </p>
                 </div>
                 <Button
                   variant="secondary"
+                  size="sm"
                   onClick={() =>
-                    setNotices((prev) => prev.map((n) => ({ ...n, unread: false })))
+                    setNotices((prev) =>
+                      prev.map((n) => ({ ...n, unread: false }))
+                    )
                   }
                 >
                   Mark all as read
@@ -2107,7 +2744,7 @@ export function UlyssesDashboard({
                     className={`notice-row ${n.unread ? "unread" : ""}`}
                     key={n.id}
                   >
-                    <span className={`notice-icon ${n.tone}`}>
+                    <span className={`notice-icon ${n.tone}`} aria-hidden="true">
                       <Icon name={n.icon} size={16} />
                     </span>
                     <div>
@@ -2115,7 +2752,9 @@ export function UlyssesDashboard({
                       <p>{n.body}</p>
                       <small>{n.time}</small>
                     </div>
-                    {n.unread && <i className="unread-dot" />}
+                    {n.unread && (
+                      <i className="unread-dot" aria-label="Unread" />
+                    )}
                   </div>
                 ))}
               </Card>
@@ -2127,14 +2766,16 @@ export function UlyssesDashboard({
             <>
               <div className="page-intro">
                 <div>
-                  <p className="eyebrow">Account &amp; Devnet Tools</p>
                   <h1>Settings</h1>
-                  <p>Manage wallet connection, mode preview, and raw Devnet state.</p>
+                  <p>
+                    Manage wallet connection, mode preview, and raw Devnet
+                    state.
+                  </p>
                 </div>
               </div>
 
               <div className="settings-layout">
-                <aside className="settings-nav">
+                <aside className="settings-nav" aria-label="Settings sections">
                   {(
                     [
                       ["wallet", "Wallet", "wallet"],
@@ -2170,11 +2811,15 @@ export function UlyssesDashboard({
                       <dl className="info-list">
                         <div>
                           <dt>Public address</dt>
-                          <dd>{publicKey?.toBase58() ?? "Not connected"}</dd>
+                          <dd className="mono">
+                            {publicKey?.toBase58() ?? "Not connected"}
+                          </dd>
                         </div>
                         <div>
                           <dt>Program ID</dt>
-                          <dd>{AUTOSAVE_PROGRAM_ID.toBase58()}</dd>
+                          <dd className="mono">
+                            {AUTOSAVE_PROGRAM_ID.toBase58()}
+                          </dd>
                         </div>
                         <div>
                           <dt>Network</dt>
@@ -2187,11 +2832,19 @@ export function UlyssesDashboard({
                           <p>Disconnect or re-run the onboarding wizard.</p>
                         </div>
                         <div style={{ display: "flex", gap: 8 }}>
-                          <Button variant="secondary" onClick={onOpenOnboarding}>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={onOpenOnboarding}
+                          >
                             Onboarding Wizard
                           </Button>
                           {connected && (
-                            <Button variant="danger" onClick={() => disconnect()}>
+                            <Button
+                              variant="danger"
+                              size="sm"
+                              onClick={() => disconnect()}
+                            >
                               Disconnect
                             </Button>
                           )}
@@ -2214,10 +2867,14 @@ export function UlyssesDashboard({
                       <div className="permission">
                         <div>
                           <b>Emergency Pause Switch</b>
-                          <p>Blocks all split-sends, sweeps, and withdrawals onchain.</p>
+                          <p>
+                            Blocks all split-sends, sweeps, and withdrawals
+                            onchain.
+                          </p>
                         </div>
                         <Button
                           variant={isPaused ? "primary" : "danger"}
+                          size="sm"
                           disabled={txBusy || !vault}
                           onClick={handleTogglePause}
                         >
@@ -2227,13 +2884,14 @@ export function UlyssesDashboard({
                       <div className="permission">
                         <div>
                           <b>SPL Token Auto-Save Delegation</b>
-                          <p>
-                            Remaining allowance: ${delegatedUi.toFixed(2)}{" "}
+                          <p className="tnum">
+                            Remaining allowance: {formatUsd(delegatedUi)}{" "}
                             {activeCoin.symbol}
                           </p>
                         </div>
                         <Button
                           variant="danger"
+                          size="sm"
                           disabled={txBusy || delegatedUi <= 0}
                           onClick={handleRevokeDelegate}
                         >
@@ -2248,7 +2906,9 @@ export function UlyssesDashboard({
                       <div className="card-head">
                         <div>
                           <h2>Mode &amp; Hackathon Demo Lab</h2>
-                          <p>Switch display mode or mint Devnet test stablecoins</p>
+                          <p>
+                            Switch display mode or mint Devnet test stablecoins
+                          </p>
                         </div>
                         <Status tone="orange">Devnet</Status>
                       </div>
@@ -2267,7 +2927,10 @@ export function UlyssesDashboard({
                           onClick={() => setMode("Target")}
                         >
                           <b>Target Savings</b>
-                          <p>Goal progress ring toward ${targetAmount}.</p>
+                          <p>
+                            Goal progress ring toward{" "}
+                            {formatUsdWhole(targetAmount)}.
+                          </p>
                         </button>
                       </div>
                       <div style={{ display: "flex", gap: 10, marginTop: 18 }}>
@@ -2275,7 +2938,7 @@ export function UlyssesDashboard({
                           disabled={faucetBusy || !connected}
                           onClick={() => handleFaucet("USDC")}
                         >
-                          Mint 500 Devnet USDC
+                          {faucetBusy ? "Minting…" : "Mint 500 Devnet USDC"}
                         </Button>
                         <Button
                           variant="secondary"
@@ -2299,11 +2962,12 @@ export function UlyssesDashboard({
                       <pre
                         style={{
                           marginTop: 14,
-                          padding: 14,
+                          padding: 16,
                           borderRadius: 12,
-                          background: "#171d20",
-                          color: "#e4e7e8",
-                          fontSize: 11,
+                          background: "var(--bg-ink)",
+                          color: "#e6eaec",
+                          fontSize: 12,
+                          lineHeight: 1.55,
                           overflow: "auto",
                         }}
                       >
@@ -2339,31 +3003,37 @@ export function UlyssesDashboard({
       {rateModalOpen && (
         <div
           className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="edit-rules-title"
           onMouseDown={() => setRateModalOpen(false)}
         >
           <div className="modal" onMouseDown={(e) => e.stopPropagation()}>
             <button
               type="button"
               className="modal-close"
+              aria-label="Close dialog"
               onClick={() => setRateModalOpen(false)}
             >
               <Icon name="close" size={15} />
             </button>
-            <span className="big-icon">
-              <Icon name="sliders" size={22} />
+            <span className="big-icon" aria-hidden="true">
+              <Icon name="sliders" size={20} />
             </span>
-            <h2>Edit Onchain Savings Rules</h2>
-            <p>Updates your VaultConfig PDA on Solana Devnet.</p>
+            <h2 id="edit-rules-title">Edit Onchain Savings Rules</h2>
+            <p style={{ marginTop: 4 }}>
+              Updates your VaultConfig PDA on Solana Devnet.
+            </p>
 
             <label className="ulysses-field">
-              Savings Percentage ({editRatePct}%)
+              Savings Percentage (<span className="tnum">{editRatePct}%</span>)
               <input
                 type="range"
                 min={1}
                 max={50}
                 value={editRatePct}
                 onChange={(e) => setEditRatePct(Number(e.target.value))}
-                style={{ padding: 0, accentColor: "#df826b" }}
+                style={{ padding: 0, accentColor: "var(--accent)" }}
               />
             </label>
 
@@ -2371,6 +3041,7 @@ export function UlyssesDashboard({
               Daily Firewall Spending Cap ({activeCoin.symbol}, 0 = unlimited)
               <input
                 type="number"
+                inputMode="decimal"
                 min="0"
                 value={editDailyCap}
                 onChange={(e) => setEditDailyCap(e.target.value)}
@@ -2385,7 +3056,7 @@ export function UlyssesDashboard({
                 Cancel
               </Button>
               <Button disabled={txBusy} onClick={() => handleSaveRules()}>
-                {txBusy ? "Saving..." : "Sign & Save Onchain"}
+                {txBusy ? "Saving…" : "Sign & Save Onchain"}
               </Button>
             </div>
           </div>
@@ -2396,15 +3067,28 @@ export function UlyssesDashboard({
       {selectedTx && (
         <div
           className="drawer-backdrop"
-          onMouseDown={() => setSelectedTx(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="tx-drawer-title"
+          onMouseDown={() => {
+            setSelectedTx(null);
+            setCopiedSig(false);
+          }}
         >
           <aside className="drawer" onMouseDown={(e) => e.stopPropagation()}>
             <div className="drawer-head">
               <div>
-                <p className="eyebrow">Transaction details</p>
-                <h2>{selectedTx.title}</h2>
+                <h2 id="tx-drawer-title">{selectedTx.title}</h2>
+                <p style={{ marginTop: 2 }}>{selectedTx.date}</p>
               </div>
-              <button type="button" onClick={() => setSelectedTx(null)}>
+              <button
+                type="button"
+                aria-label="Close transaction details"
+                onClick={() => {
+                  setSelectedTx(null);
+                  setCopiedSig(false);
+                }}
+              >
                 <Icon name="close" size={16} />
               </button>
             </div>
@@ -2418,11 +3102,18 @@ export function UlyssesDashboard({
                 ["Settled on Solana Devnet", shortAddr(selectedTx.signature)],
               ].map(([label, meta]) => (
                 <div key={label}>
-                  <span>
+                  <span aria-hidden="true">
                     <Icon name="check" size={13} />
                   </span>
                   <p>
-                    <b style={{ display: "block", color: "#15191c" }}>{label}</b>
+                    <b
+                      style={{
+                        display: "block",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      {label}
+                    </b>
                     <small>{meta}</small>
                   </p>
                 </div>
@@ -2432,7 +3123,21 @@ export function UlyssesDashboard({
             <dl className="detail-list">
               <div>
                 <dt>Signature</dt>
-                <dd>{shortAddr(selectedTx.signature)}</dd>
+                <dd className="mono">
+                  {shortAddr(selectedTx.signature)}
+                  <button
+                    type="button"
+                    className="metric-link-btn"
+                    aria-label="Copy transaction signature"
+                    onClick={() => {
+                      navigator.clipboard.writeText(selectedTx.signature);
+                      setCopiedSig(true);
+                      window.setTimeout(() => setCopiedSig(false), 1800);
+                    }}
+                  >
+                    {copiedSig ? "Copied" : "Copy"}
+                  </button>
+                </dd>
               </div>
               <div>
                 <dt>Network</dt>
@@ -2440,7 +3145,9 @@ export function UlyssesDashboard({
               </div>
               <div>
                 <dt>Program</dt>
-                <dd>{shortAddr(AUTOSAVE_PROGRAM_ID.toBase58())}</dd>
+                <dd className="mono">
+                  {shortAddr(AUTOSAVE_PROGRAM_ID.toBase58())}
+                </dd>
               </div>
             </dl>
 
@@ -2458,10 +3165,10 @@ export function UlyssesDashboard({
       )}
 
       {/* Toasts */}
-      <div className="toast-stack">
+      <div className="toast-stack" aria-live="polite" aria-atomic="false">
         {toasts.map((t) => (
-          <div className={`toast ${t.tone}`} key={t.id}>
-            <span>
+          <div className={`toast ${t.tone}`} key={t.id} role="status">
+            <span aria-hidden="true">
               <Icon name={t.tone === "error" ? "info" : "check"} size={14} />
             </span>
             <div>
@@ -2473,7 +3180,12 @@ export function UlyssesDashboard({
                     href={explorerTxUrl(t.tx)}
                     target="_blank"
                     rel="noreferrer"
-                    style={{ textDecoration: "underline", color: "#15191c" }}
+                    style={{
+                      textDecoration: "underline",
+                      textUnderlineOffset: 2,
+                      color: "var(--text-primary)",
+                      fontWeight: 600,
+                    }}
                   >
                     Explorer ↗
                   </a>
@@ -2482,6 +3194,7 @@ export function UlyssesDashboard({
             </div>
             <button
               type="button"
+              aria-label="Dismiss notification"
               onClick={() => setToasts((v) => v.filter((x) => x.id !== t.id))}
             >
               <Icon name="close" size={14} />

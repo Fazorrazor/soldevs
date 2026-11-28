@@ -6,6 +6,7 @@ import { useWalletModal } from "@solana/wallet-adapter-react-ui";
 import { LAMPORTS_PER_SOL, PublicKey } from "@solana/web3.js";
 import {
   AUTOSAVE_PROGRAM_ID,
+  DEFAULT_SWEEPER_PUBKEY,
   DEVNET_STABLECOINS,
   deriveVaultPda,
   type StablecoinOption,
@@ -22,6 +23,8 @@ import {
   Status,
   explorerAddrUrl,
   explorerTxUrl,
+  formatUsd,
+  formatUsdWhole,
   shortAddr,
 } from "./UlyssesIcons";
 
@@ -172,7 +175,7 @@ export function UlyssesOnboarding({
         savingsBps: Math.round(ratePercent * 100),
         dailyLimitBaseUnits: dailyLimitUnits,
         cooldownSeconds: 0,
-        sweeperAuthority: publicKey,
+        sweeperAuthority: DEFAULT_SWEEPER_PUBKEY ?? publicKey,
       });
 
       const sig = await sendTransaction(tx, connection);
@@ -292,9 +295,7 @@ export function UlyssesOnboarding({
         {step === 0 && (
           <section className="ob-welcome">
             <div className="ob-welcome-copy">
-              <span className="ob-kicker">
-                <i /> Behavioural auto-savings on Solana Devnet
-              </span>
+              <Status tone="green">Solana Devnet · Non-Custodial Vault</Status>
               <h1>
                 Build a better
                 <br />
@@ -323,13 +324,18 @@ export function UlyssesOnboarding({
                   {connected ? "Go to Dashboard" : "Connect Phantom / Solflare"}
                 </Button>
               </div>
-              <p style={{ marginTop: 22, fontSize: 11 }}>
+              <p style={{ marginTop: 22, fontSize: 12 }}>
                 Live Devnet Program:{" "}
                 <a
                   href={explorerAddrUrl(AUTOSAVE_PROGRAM_ID.toBase58())}
                   target="_blank"
                   rel="noreferrer"
-                  style={{ textDecoration: "underline", color: "#33383a" }}
+                  className="mono"
+                  style={{
+                    textDecoration: "underline",
+                    textUnderlineOffset: 3,
+                    color: "var(--text-primary)",
+                  }}
                 >
                   {shortAddr(AUTOSAVE_PROGRAM_ID.toBase58())}
                 </a>
@@ -542,7 +548,15 @@ export function UlyssesOnboarding({
                   </div>
 
                   <div style={{ marginTop: 20 }}>
-                    <span className="eyebrow">Target Stablecoin</span>
+                    <span
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 600,
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      Target Stablecoin
+                    </span>
                     <div className="chips" style={{ marginTop: 10 }}>
                       {DEVNET_STABLECOINS.map((coin) => (
                         <button
@@ -563,36 +577,53 @@ export function UlyssesOnboarding({
                 </div>
 
                 <div className="example-card">
-                  <span className="eyebrow">Live Split Preview</span>
-                  <p style={{ marginTop: 14 }}>
+                  <b
+                    style={{
+                      fontSize: 12.5,
+                      color: "var(--accent)",
+                      display: "block",
+                    }}
+                  >
+                    Live Split Preview
+                  </b>
+                  <p style={{ marginTop: 12 }}>
                     When your wallet sends a transaction worth
                   </p>
-                  <strong style={{ fontSize: 28, display: "block", marginTop: 4 }}>
-                    $100.00
+                  <strong
+                    className="tnum"
+                    style={{ fontSize: 28, display: "block", marginTop: 4 }}
+                  >
+                    {formatUsd(100)}
                   </strong>
-                  <hr style={{ border: 0, borderTop: "1px solid #e6dbd4", margin: "16px 0" }} />
+                  <hr
+                    style={{
+                      border: 0,
+                      borderTop: "1px solid var(--accent-border)",
+                      margin: "16px 0",
+                    }}
+                  />
                   <div
                     style={{
                       display: "flex",
                       justifyContent: "space-between",
-                      fontSize: 12,
+                      fontSize: 13,
                     }}
                   >
                     <span>Auto-saved to Vault</span>
-                    <b style={{ color: "#bf624b" }}>
-                      +${ratePercent.toFixed(2)} {selectedCoin.symbol}
+                    <b className="tnum" style={{ color: "var(--accent)" }}>
+                      +{formatUsd(ratePercent)} {selectedCoin.symbol}
                     </b>
                   </div>
                   <div
                     style={{
                       display: "flex",
                       justifyContent: "space-between",
-                      fontSize: 12,
+                      fontSize: 13,
                       marginTop: 8,
                     }}
                   >
                     <span>Sent to recipient</span>
-                    <b>${(100 - ratePercent).toFixed(2)}</b>
+                    <b className="tnum">{formatUsd(100 - ratePercent)}</b>
                   </div>
                 </div>
               </div>
@@ -744,9 +775,11 @@ export function UlyssesOnboarding({
                 </div>
                 <div>
                   <dt>Mode</dt>
-                  <dd>
+                  <dd className="tnum">
                     {mode} Savings
-                    {mode === "Target" ? ` (${goalName} · $${targetAmount})` : ""}
+                    {mode === "Target"
+                      ? ` (${goalName} · ${formatUsdWhole(Number(targetAmount) || 0)})`
+                      : ""}
                   </dd>
                 </div>
               </dl>
@@ -771,7 +804,7 @@ export function UlyssesOnboarding({
                   disabled={busy}
                   onClick={handleInitializeVault}
                 >
-                  {busy ? "Confirming on Devnet..." : "Sign & Create Vault"}
+                  {busy ? "Confirming on Devnet…" : "Sign & Create Vault"}
                 </Button>
               </div>
             </div>
@@ -829,7 +862,7 @@ export function UlyssesOnboarding({
                   {delegateSignature
                     ? "Delegation Active"
                     : busy
-                      ? "Approving..."
+                      ? "Approving…"
                       : "Approve 1,000 Cap"}
                 </Button>
               </div>
@@ -847,10 +880,10 @@ export function UlyssesOnboarding({
         )}
       </main>
 
-      <div className="toast-stack">
+      <div className="toast-stack" aria-live="polite" aria-atomic="false">
         {toasts.map((t) => (
-          <div className={`toast ${t.tone}`} key={t.id}>
-            <span>
+          <div className={`toast ${t.tone}`} key={t.id} role="status">
+            <span aria-hidden="true">
               <Icon name={t.tone === "error" ? "info" : "check"} size={14} />
             </span>
             <div>
@@ -859,6 +892,7 @@ export function UlyssesOnboarding({
             </div>
             <button
               type="button"
+              aria-label="Dismiss notification"
               onClick={() => setToasts((v) => v.filter((x) => x.id !== t.id))}
             >
               <Icon name="close" size={14} />

@@ -28,9 +28,43 @@ const ICON_PATHS: Record<string, string> = {
   forward: "M5 12h14m-5-5 5 5-5 5",
   user: "M12 13a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4 21a8 8 0 0 1 16 0",
   info: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20m0-11v6m0-10v.1",
+  refresh: "M21 12a9 9 0 1 1-2.64-6.36L21 8M21 3v5h-5",
+  plus: "M12 5v14M5 12h14",
 };
 
-export function Icon({ name, size = 17 }: { name: string; size?: number }) {
+const usdFormatter = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+const usdWholeFormatter = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 0,
+});
+
+export function formatUsd(amount: number): string {
+  const safe = Number.isFinite(amount) ? amount : 0;
+  return usdFormatter.format(safe);
+}
+
+export function formatUsdWhole(amount: number): string {
+  const safe = Number.isFinite(amount) ? amount : 0;
+  return usdWholeFormatter.format(Math.round(safe));
+}
+
+export function Icon({
+  name,
+  size = 16,
+  className,
+}: {
+  name: string;
+  size?: number;
+  className?: string;
+}) {
   return (
     <svg
       width={size}
@@ -38,10 +72,11 @@ export function Icon({ name, size = 17 }: { name: string; size?: number }) {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.8"
+      strokeWidth="1.75"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
+      className={className}
     >
       <path d={ICON_PATHS[name] || ICON_PATHS.info} />
     </svg>
@@ -62,26 +97,34 @@ export function BrandMark() {
 export function Button({
   children,
   variant = "primary",
+  size = "md",
   onClick,
   icon,
   disabled = false,
   type = "button",
+  ariaLabel,
+  className = "",
 }: {
-  children: ReactNode;
-  variant?: "primary" | "secondary" | "danger" | "disabled";
+  children?: ReactNode;
+  variant?: "primary" | "secondary" | "danger" | "ghost" | "disabled";
+  size?: "sm" | "md";
   onClick?: () => void;
   icon?: string;
   disabled?: boolean;
   type?: "button" | "submit";
+  ariaLabel?: string;
+  className?: string;
 }) {
+  const sizeClass = size === "sm" ? "btn-sm" : "";
   return (
     <button
       type={type}
-      className={`btn ${disabled ? "disabled" : variant}`}
+      className={`btn ${disabled ? "disabled" : variant} ${sizeClass} ${className}`.trim()}
       onClick={onClick}
       disabled={disabled}
+      aria-label={ariaLabel}
     >
-      {icon && <Icon name={icon} size={15} />}
+      {icon && <Icon name={icon} size={size === "sm" ? 14 : 15} />}
       {children}
     </button>
   );
@@ -92,11 +135,11 @@ export function Status({
   tone = "green",
 }: {
   children: ReactNode;
-  tone?: "green" | "purple" | "orange" | "blue" | "gray" | "red";
+  tone?: "green" | "accent" | "orange" | "blue" | "gray" | "red";
 }) {
   return (
     <span className={`status ${tone}`}>
-      <i />
+      <i aria-hidden="true" />
       {children}
     </span>
   );
@@ -109,7 +152,7 @@ export function Card({
   children: ReactNode;
   className?: string;
 }) {
-  return <section className={`card ${className}`}>{children}</section>;
+  return <section className={`card ${className}`.trim()}>{children}</section>;
 }
 
 export function Metric({
@@ -117,31 +160,66 @@ export function Metric({
   value,
   meta,
   icon,
+  variant = "default",
+  progress,
+  progressTone = "accent",
+  action,
+  loading = false,
 }: {
   label: string;
   value: string;
-  meta: string;
+  meta: ReactNode;
   icon: string;
+  variant?: "default" | "hero";
+  progress?: number;
+  progressTone?: "accent" | "warning" | "danger" | "success";
+  action?: ReactNode;
+  loading?: boolean;
 }) {
   return (
-    <Card className="metric">
+    <Card className={`metric ${variant === "hero" ? "metric--hero" : ""}`}>
       <div className="metric-top">
         <span>{label}</span>
-        <b className="iconbox">
-          <Icon name={icon} />
-        </b>
+        {action ?? (
+          <span className="iconbox" aria-hidden="true">
+            <Icon name={icon} size={15} />
+          </span>
+        )}
       </div>
-      <strong>{value}</strong>
+      {loading ? (
+        <div className="skeleton skeleton-value" aria-hidden="true" />
+      ) : (
+        <strong className="tnum">{value}</strong>
+      )}
+      {typeof progress === "number" && (
+        <div className="metric-bar">
+          <Progress value={progress} tone={progressTone} compact />
+        </div>
+      )}
       <small>{meta}</small>
     </Card>
   );
 }
 
-export function Progress({ value = 0 }: { value?: number }) {
+export function Progress({
+  value = 0,
+  tone = "accent",
+  compact = false,
+}: {
+  value?: number;
+  tone?: "accent" | "warning" | "danger" | "success";
+  compact?: boolean;
+}) {
   const clamped = Math.max(0, Math.min(100, value));
   return (
-    <div className="progress">
-      <span style={{ width: `${clamped}%` }} />
+    <div
+      className={`progress ${compact ? "progress--compact" : ""}`}
+      role="progressbar"
+      aria-valuenow={Math.round(clamped)}
+      aria-valuemin={0}
+      aria-valuemax={100}
+    >
+      <span className={`tone-${tone}`} style={{ width: `${clamped}%` }} />
     </div>
   );
 }
@@ -149,7 +227,7 @@ export function Progress({ value = 0 }: { value?: number }) {
 export function shortAddr(address: string | null | undefined): string {
   if (!address) return "—";
   if (address.length <= 12) return address;
-  return `${address.slice(0, 4)}...${address.slice(-4)}`;
+  return `${address.slice(0, 4)}…${address.slice(-4)}`;
 }
 
 export function explorerTxUrl(signature: string): string {
