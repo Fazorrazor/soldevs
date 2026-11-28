@@ -129,6 +129,35 @@ export function UlyssesDashboard({
   const { setVisible } = useWalletModal();
 
   const [page, setPage] = useState<Page>("Overview");
+  const pageHydratedRef = useRef(false);
+
+  // Restore and persist active dashboard tab across refreshes
+  useEffect(() => {
+    try {
+      const saved = window.sessionStorage.getItem(
+        "ulysses:active-page"
+      ) as Page | null;
+      if (
+        saved &&
+        NAV_GROUPS.some((g) => g.items.some((item) => item.name === saved))
+      ) {
+        setPage(saved);
+      }
+    } catch {
+      // Ignore storage errors
+    } finally {
+      pageHydratedRef.current = true;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!pageHydratedRef.current) return;
+    try {
+      window.sessionStorage.setItem("ulysses:active-page", page);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [page]);
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [mode, setMode] = useState<SavingsMode>(initialMode);
