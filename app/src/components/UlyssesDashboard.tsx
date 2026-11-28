@@ -951,8 +951,19 @@ export function UlyssesDashboard({
         className={`sidebar ${collapsed ? "collapsed" : ""} ${mobileOpen ? "mobile-open" : ""}`}
       >
         <div className="brand" translate="no">
-          <BrandMark />
-          <b>ULYSSES</b>
+          <div className="brand-identity">
+            <BrandMark />
+            <b>ULYSSES</b>
+          </div>
+          <button
+            type="button"
+            className="sidebar-toggle"
+            onClick={() => setCollapsed((c) => !c)}
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          >
+            <Icon name="sidebar" size={16} />
+          </button>
         </div>
 
         <nav aria-label="Dashboard navigation">
@@ -1008,16 +1019,6 @@ export function UlyssesDashboard({
             </div>
             <Icon name="chevron" size={14} />
           </button>
-
-          <button
-            type="button"
-            className="collapse-btn"
-            onClick={() => setCollapsed((c) => !c)}
-            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-          >
-            <span>{collapsed ? "Expand" : "Collapse sidebar"}</span>
-            <b aria-hidden="true">‹</b>
-          </button>
         </div>
       </aside>
 
@@ -1039,7 +1040,7 @@ export function UlyssesDashboard({
             </div>
           </div>
 
-          <div className="header-actions">
+          <div key={page} className="header-actions">
             {(!connected || !publicKey) && (
               <Button size="sm" onClick={() => setVisible(true)}>
                 Connect Wallet
@@ -1126,6 +1127,7 @@ export function UlyssesDashboard({
             </div>
           )}
 
+          <div key={page} className="page-stage">
           {/* 1. OVERVIEW */}
           {page === "Overview" && (
             <>
@@ -2732,6 +2734,7 @@ export function UlyssesDashboard({
               </div>
             </>
           )}
+          </div>
         </main>
       </div>
 
