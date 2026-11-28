@@ -132,8 +132,8 @@ export function UlyssesDashboard({
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [mode, setMode] = useState<SavingsMode>(initialMode);
-  const [goalName] = useState(initialGoalName);
-  const [targetAmount] = useState(initialTargetAmount);
+  const [goalName, setGoalName] = useState(initialGoalName);
+  const [targetAmount, setTargetAmount] = useState(initialTargetAmount);
 
   // Overview chart & quick-start UI state
   const [chartMode, setChartMode] = useState<"live" | "projected">("live");
@@ -172,29 +172,24 @@ export function UlyssesDashboard({
   const [solPriceUsd, setSolPriceUsd] = useState<number | null>(null);
   const [solPriceSource, setSolPriceSource] = useState<string | null>(null);
   const [sendRecipient, setSendRecipient] = useState("");
-  const [sendAmount, setSendAmount] = useState("100");
+  const [sendAmount, setSendAmount] = useState("");
   const [sendSim, setSendSim] = useState<SimVerdict | null>(null);
 
   // Withdraw state
   const [withdrawDest, setWithdrawDest] = useState("");
-  const [withdrawAmount, setWithdrawAmount] = useState("5");
+  const [withdrawAmount, setWithdrawAmount] = useState("");
   const [withdrawSim, setWithdrawSim] = useState<SimVerdict | null>(null);
 
   // Rules & Firewall state
   const [rateModalOpen, setRateModalOpen] = useState(false);
   const [editRatePct, setEditRatePct] = useState(5);
-  const [editDailyCap, setEditDailyCap] = useState("500");
+  const [editDailyCap, setEditDailyCap] = useState("");
   const [newAllowlistAddr, setNewAllowlistAddr] = useState("");
   const [newAllowlistLabel, setNewAllowlistLabel] = useState("");
-  const [delegateCapInput, setDelegateCapInput] = useState("1000");
+  const [delegateCapInput, setDelegateCapInput] = useState("");
 
   // AI Coach state
-  const [coachMessages, setCoachMessages] = useState<CoachMessage[]>([
-    {
-      role: "assistant",
-      text: "Hi! I’m your Ulysses AI Money Coach. I read your live Solana Devnet vault metrics and explain your savings progress and firewall safety in plain English—without ever moving funds without your signature.",
-    },
-  ]);
+  const [coachMessages, setCoachMessages] = useState<CoachMessage[]>([]);
   const [coachInput, setCoachInput] = useState("");
   const [coachLoading, setCoachLoading] = useState(false);
   const [previousInteractionId, setPreviousInteractionId] = useState<
@@ -202,17 +197,7 @@ export function UlyssesDashboard({
   >(undefined);
 
   // Notifications & Toasts
-  const [notices, setNotices] = useState<NoticeItem[]>([
-    {
-      id: "init-1",
-      title: "Vault connected to Solana Devnet",
-      body: "Live Helius Devnet RPC is synced with your autosave_vault program.",
-      time: "Just now",
-      tone: "green",
-      icon: "vault",
-      unread: true,
-    },
-  ]);
+  const [notices, setNotices] = useState<NoticeItem[]>([]);
   const [toasts, setToasts] = useState<
     {
       id: number;
@@ -274,27 +259,49 @@ export function UlyssesDashboard({
     if (!publicKey) return;
     setLoadingState(true);
     try {
-      const [vSummary, entries, lamports, walletSigs, backendData, priceData] =
-        await Promise.all([
-          fetchVaultSummary(connection, publicKey),
-          fetchAllowlistEntries(connection, publicKey).catch(() => []),
-          connection.getBalance(publicKey).catch(() => 0),
-          connection
-            .getSignaturesForAddress(publicKey, { limit: 20 })
-            .catch(() => []),
-          fetch(
-            `/api/transactions?wallet=${encodeURIComponent(publicKey.toBase58())}`
-          )
-            .then((r) => (r.ok ? r.json() : { sweeps: [], alerts: [] }))
-            .catch(() => ({ sweeps: [], alerts: [] })),
-          fetch("/api/price")
-            .then((r) => (r.ok ? r.json() : null))
-            .catch(() => null),
-        ]);
+      const [
+        vSummary,
+        entries,
+        lamports,
+        walletSigs,
+        backendData,
+        priceData,
+        goalsData,
+      ] = await Promise.all([
+        fetchVaultSummary(connection, publicKey),
+        fetchAllowlistEntries(connection, publicKey).catch(() => []),
+        connection.getBalance(publicKey).catch(() => 0),
+        connection
+          .getSignaturesForAddress(publicKey, { limit: 20 })
+          .catch(() => []),
+        fetch(
+          `/api/transactions?wallet=${encodeURIComponent(publicKey.toBase58())}`
+        )
+          .then((r) => (r.ok ? r.json() : { sweeps: [], alerts: [] }))
+          .catch(() => ({ sweeps: [], alerts: [] })),
+        fetch("/api/price")
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null),
+        fetch(`/api/goals?wallet=${encodeURIComponent(publicKey.toBase58())}`)
+          .then((r) => (r.ok ? r.json() : { goals: [] }))
+          .catch(() => ({ goals: [] })),
+      ]);
 
       setSummary(vSummary);
       setAllowlist(entries);
       setSolBalance(lamports / 1e9);
+
+      const firstGoal = Array.isArray(goalsData?.goals)
+        ? goalsData.goals.find(
+            (g: { status?: string; target_amount_usd?: number }) =>
+              g.status !== "archived" && Number(g.target_amount_usd) > 0
+          )
+        : null;
+      if (firstGoal) {
+        setGoalName(String(firstGoal.title ?? "Savings goal"));
+        setTargetAmount(Number(firstGoal.target_amount_usd) || 0);
+        setMode("Target");
+      }
 
       if (priceData && Number.isFinite(Number(priceData.priceUsd))) {
         setSolPriceUsd(Number(priceData.priceUsd));
@@ -1699,11 +1706,11 @@ export function UlyssesDashboard({
                   </div>
                 </Card>
 
-                {mode === "Target" ? (
+                {mode === "Target" && targetAmount > 0 ? (
                   <Card className="goal-card">
                     <div className="card-head">
                       <div>
-                        <h2>{goalName}</h2>
+                        <h2>{goalName || "Savings Goal"}</h2>
                         <p>Target savings goal</p>
                       </div>
                       <span
@@ -2012,9 +2019,6 @@ export function UlyssesDashboard({
                         onClick={() => {
                           setSendAsset("STABLE");
                           setSendSim(null);
-                          if (sendAmount === "1" || sendAmount === "0.5") {
-                            setSendAmount("100");
-                          }
                         }}
                       >
                         {activeCoin.symbol}
@@ -2027,9 +2031,6 @@ export function UlyssesDashboard({
                         onClick={() => {
                           setSendAsset("SOL");
                           setSendSim(null);
-                          if (sendAmount === "100") {
-                            setSendAmount("1");
-                          }
                         }}
                       >
                         SOL
@@ -2114,6 +2115,7 @@ export function UlyssesDashboard({
                         inputMode="decimal"
                         step={sendAsset === "SOL" ? "0.1" : "1"}
                         min="0"
+                        placeholder="0.00"
                         value={sendAmount}
                         onChange={(e) => {
                           setSendAmount(e.target.value);
@@ -2145,7 +2147,7 @@ export function UlyssesDashboard({
                   <div className="card-actions-end">
                     <Button
                       icon="send"
-                      disabled={txBusy || !vault}
+                      disabled={txBusy || !vault || splitTotalNum <= 0}
                       onClick={handleSplitSend}
                     >
                       {txBusy
@@ -2451,12 +2453,15 @@ export function UlyssesDashboard({
                       type="number"
                       inputMode="decimal"
                       min="1"
+                      placeholder="Enter allowance…"
                       value={delegateCapInput}
                       onChange={(e) => setDelegateCapInput(e.target.value)}
                       style={{ flex: 1 }}
                     />
                     <Button
-                      disabled={txBusy || !vault}
+                      disabled={
+                        txBusy || !vault || (Number(delegateCapInput) || 0) <= 0
+                      }
                       onClick={handleApproveDelegate}
                     >
                       Approve Limit
@@ -2501,7 +2506,7 @@ export function UlyssesDashboard({
                   <input
                     aria-label="Trusted recipient label"
                     className="field-input"
-                    placeholder="Label (e.g. Landlord)…"
+                    placeholder="Recipient label"
                     value={newAllowlistLabel}
                     onChange={(e) => setNewAllowlistLabel(e.target.value)}
                   />
@@ -2628,6 +2633,7 @@ export function UlyssesDashboard({
                         type="number"
                         inputMode="decimal"
                         min="0"
+                        placeholder="0.00"
                         value={withdrawAmount}
                         onChange={(e) => {
                           setWithdrawAmount(e.target.value);
@@ -2661,14 +2667,18 @@ export function UlyssesDashboard({
                     <Button
                       variant="secondary"
                       icon="shield"
-                      disabled={simBusy || !vault}
+                      disabled={
+                        simBusy || !vault || (Number(withdrawAmount) || 0) <= 0
+                      }
                       onClick={() => handleWithdraw(true)}
                     >
                       {simBusy ? "Checking…" : "Check Limit"}
                     </Button>
                     <Button
                       icon="arrow"
-                      disabled={txBusy || !vault}
+                      disabled={
+                        txBusy || !vault || (Number(withdrawAmount) || 0) <= 0
+                      }
                       onClick={() => handleWithdraw(false)}
                     >
                       {txBusy ? "Confirming…" : "Withdraw Funds"}
@@ -2696,6 +2706,19 @@ export function UlyssesDashboard({
                   </div>
 
                   <div className="coach-messages" aria-live="polite">
+                    {coachMessages.length === 0 && !coachLoading && (
+                      <div
+                        style={{
+                          padding: "28px 16px",
+                          textAlign: "center",
+                          color: "var(--text-muted)",
+                          fontSize: 13,
+                        }}
+                      >
+                        Ask a question about your savings balance, rules, or
+                        spending limits to get started.
+                      </div>
+                    )}
                     {coachMessages.map((msg, idx) => (
                       <div
                         key={idx}

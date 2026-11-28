@@ -15,9 +15,9 @@ export function UlyssesApp() {
   const { publicKey, connected } = useWallet();
 
   const [view, setView] = useState<"onboarding" | "dashboard">("onboarding");
-  const [mode, setMode] = useState<SavingsMode>("Target");
-  const [goalName, setGoalName] = useState("Emergency fund");
-  const [targetAmount, setTargetAmount] = useState(5000);
+  const [mode, setMode] = useState<SavingsMode>("Flexible");
+  const [goalName, setGoalName] = useState("");
+  const [targetAmount, setTargetAmount] = useState(0);
 
   // If a returning user connects a wallet that already has a live VaultConfig PDA, open Dashboard
   useEffect(() => {

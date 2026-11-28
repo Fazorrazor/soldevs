@@ -72,10 +72,10 @@ export function UlyssesOnboarding({
   const [selectedCoin, setSelectedCoin] = useState<StablecoinOption>(
     DEVNET_STABLECOINS[0]
   );
-  const [dailyCap, setDailyCap] = useState<string>("500");
-  const [mode, setMode] = useState<SavingsMode>("Target");
-  const [goalName, setGoalName] = useState<string>("Emergency fund");
-  const [targetAmount, setTargetAmount] = useState<string>("5000");
+  const [dailyCap, setDailyCap] = useState<string>("");
+  const [mode, setMode] = useState<SavingsMode>("Flexible");
+  const [goalName, setGoalName] = useState<string>("");
+  const [targetAmount, setTargetAmount] = useState<string>("");
 
   // Execution state
   const [busy, setBusy] = useState<boolean>(false);
@@ -252,7 +252,7 @@ export function UlyssesOnboarding({
     onComplete({
       mode,
       goalName,
-      targetAmount: Number(targetAmount) || 5000,
+      targetAmount: Number(targetAmount) || 0,
       initSignature: initSignature ?? undefined,
     });
   };
@@ -349,11 +349,11 @@ export function UlyssesOnboarding({
                 </span>
               </div>
               <div className="ob-float-card balance">
-                <small>Protected stablecoin vault</small>
+                <small>Protected savings account</small>
                 <strong>
-                  $3,420.80 <em>USDC</em>
+                  $0.00 <em>{selectedCoin.symbol}</em>
                 </strong>
-                <Status tone="green">Onchain Rust PDA</Status>
+                <Status tone="green">Ready to activate</Status>
               </div>
               <div className="ob-float-card rate">
                 <small>Auto-save per tx</small>
@@ -689,7 +689,7 @@ export function UlyssesOnboarding({
                     min="0"
                     value={dailyCap}
                     onChange={(e) => setDailyCap(e.target.value)}
-                    placeholder="500"
+                    placeholder="0.00 (leave blank for unlimited)"
                   />
                 </label>
 
@@ -698,6 +698,7 @@ export function UlyssesOnboarding({
                     <label className="ulysses-field">
                       Goal Name
                       <input
+                        placeholder="Enter goal name"
                         value={goalName}
                         onChange={(e) => setGoalName(e.target.value)}
                       />
@@ -707,6 +708,7 @@ export function UlyssesOnboarding({
                       <input
                         type="number"
                         min="1"
+                        placeholder="0.00"
                         value={targetAmount}
                         onChange={(e) => setTargetAmount(e.target.value)}
                       />
