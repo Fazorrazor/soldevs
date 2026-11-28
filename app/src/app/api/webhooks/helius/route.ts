@@ -1,7 +1,14 @@
 import { createHash } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { Connection, Keypair, PublicKey, sendAndConfirmTransaction } from "@solana/web3.js";
+import { metric } from "@vercel/functions";
 import {
+  Connection,
+  Keypair,
+  PublicKey,
+  sendAndConfirmTransaction,
+} from "@solana/web3.js";
+import {
+  AUTOSAVE_PROGRAM_ID,
   DEVNET_STABLECOINS,
   SOLANA_RPC_URL,
   deriveProcessedTxPda,
@@ -13,6 +20,24 @@ import {
   fetchVaultConfig,
 } from "@/lib/solana/client";
 import { getSupabaseServerClient } from "@/lib/supabase";
+
+interface HeliusInstructionLike {
+  programId?: string;
+  innerInstructions?: Array<{ programId?: string }>;
+}
+
+function invokesAutosaveProgram(tx: {
+  instructions?: HeliusInstructionLike[];
+}): boolean {
+  const programId = AUTOSAVE_PROGRAM_ID.toBase58();
+  if (!Array.isArray(tx?.instructions)) return false;
+  return tx.instructions.some(
+    (ix) =>
+      ix?.programId === programId ||
+      (Array.isArray(ix?.innerInstructions) &&
+        ix.innerInstructions.some((inner) => inner?.programId === programId))
+  );
+}
 
 function loadOptionalSweeperKeypair(): Keypair | null {
   const raw = process.env.SWEEPER_PRIVATE_KEY?.trim();
@@ -33,18 +58,23 @@ function loadOptionalSweeperKeypair(): Keypair | null {
 
 /**
  * Helius Enhanced Transaction Webhook receiver.
- * 1. Detects outgoing transfers from a connected wallet.
+ * 1. Detects external outgoing transfers from a watched wallet (skipping self-program txs).
  * 2. Reads the user's live onchain `VaultConfig` PDA to get their savings % & target stablecoin.
- * 3. Persists the sweep event to Supabase (`detected_sweeps`) if configured.
- * 4. If `SWEEPER_PRIVATE_KEY` is configured and matches the vault's sweeper authority,
+ * 3. If `SWEEPER_PRIVATE_KEY` is configured and matches the vault's sweeper authority,
  *    automatically executes the replay-protected `auto_sweep` instruction on Solana.
+ * 4. Persists the sweep event to Supabase (`detected_sweeps`) and logs any persistence errors.
  */
 export async function POST(req: NextRequest) {
+  const startedAt = performance.now();
   try {
     const webhookSecret = process.env.HELIUS_WEBHOOK_SECRET?.trim();
     if (webhookSecret) {
       const authHeader = req.headers.get("authorization");
       if (authHeader !== webhookSecret) {
+        metric("helius_webhook.requests", 1, { outcome: "unauthorized" });
+        metric("helius_webhook.duration_ms", performance.now() - startedAt, {
+          outcome: "unauthorized",
+        });
         return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
       }
     }
@@ -67,6 +97,10 @@ export async function POST(req: NextRequest) {
         : [];
 
       if (!signature || !feePayer) continue;
+
+      // Skip transactions that already invoked our own autosave_vault program
+      // (prevents double-saving on split_send or recursive auto_sweep loops).
+      if (invokesAutosaveProgram(tx)) continue;
 
       const outgoingToken = tokenTransfers.find(
         (t: { fromUserAccount?: string; tokenAmount?: number }) =>
@@ -139,26 +173,41 @@ export async function POST(req: NextRequest) {
         }
       }
 
+      let persisted = false;
+      let dbError: string | null = null;
+
       if (supabase) {
-        await supabase.from("detected_sweeps").upsert(
-          {
-            wallet_address: feePayer,
-            vault_pda: vaultPda.toBase58(),
-            source_signature: signature,
-            tx_hash_hex: txHash.toString("hex"),
-            processed_tx_pda: processedTxPda.toBase58(),
-            source_asset: outgoingToken ? outgoingToken.mint : "SOL",
-            reference_amount: referenceAmount,
-            savings_bps: savingsBps,
-            saved_amount: savedAmount,
-            target_stablecoin: targetStablecoin,
-            mode: "auto_sweep",
-            status,
-            sweep_signature: sweepSignature,
-            error_message: errorMessage,
-          },
-          { onConflict: "source_signature" }
-        );
+        const { error: upsertError } = await supabase
+          .from("detected_sweeps")
+          .upsert(
+            {
+              wallet_address: feePayer,
+              vault_pda: vaultPda.toBase58(),
+              source_signature: signature,
+              tx_hash_hex: txHash.toString("hex"),
+              processed_tx_pda: processedTxPda.toBase58(),
+              source_asset: outgoingToken ? outgoingToken.mint : "SOL",
+              reference_amount: referenceAmount,
+              savings_bps: savingsBps,
+              saved_amount: savedAmount,
+              target_stablecoin: targetStablecoin,
+              mode: "auto_sweep",
+              status,
+              sweep_signature: sweepSignature,
+              error_message: errorMessage,
+            },
+            { onConflict: "source_signature" }
+          );
+
+        if (upsertError) {
+          dbError = upsertError.message;
+          console.error(
+            "[helius-webhook] Failed to persist detected_sweep:",
+            upsertError.message
+          );
+        } else {
+          persisted = true;
+        }
       }
 
       results.push({
@@ -175,11 +224,23 @@ export async function POST(req: NextRequest) {
         status,
         sweepSignature,
         errorMessage,
+        persisted,
+        dbError,
       });
     }
 
+    metric("helius_webhook.requests", 1, { outcome: "success" });
+    metric("helius_webhook.events_detected", results.length);
+    metric("helius_webhook.duration_ms", performance.now() - startedAt, {
+      outcome: "success",
+    });
+
     return NextResponse.json({ detected: results.length, sweeps: results });
   } catch (error) {
+    metric("helius_webhook.requests", 1, { outcome: "error" });
+    metric("helius_webhook.duration_ms", performance.now() - startedAt, {
+      outcome: "error",
+    });
     return NextResponse.json(
       {
         error: "Failed to process Helius webhook",

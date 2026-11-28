@@ -94,15 +94,31 @@ alter table public.alerts enable row level security;
 
 -- Read/write policies using cached (select auth.jwt()) evaluation
 drop policy if exists "Users read own savings goals" on public.savings_goals;
+drop policy if exists "Users manage own savings goals" on public.savings_goals;
+drop policy if exists "Users insert own savings goals" on public.savings_goals;
+drop policy if exists "Users update own savings goals" on public.savings_goals;
+drop policy if exists "Users delete own savings goals" on public.savings_goals;
+
 create policy "Users read own savings goals"
   on public.savings_goals for select
+  to anon, authenticated
   using (wallet_address = coalesce((select auth.jwt()) ->> 'wallet_address', ''));
 
-drop policy if exists "Users manage own savings goals" on public.savings_goals;
-create policy "Users manage own savings goals"
-  on public.savings_goals for all
+create policy "Users insert own savings goals"
+  on public.savings_goals for insert
+  to anon, authenticated
+  with check (wallet_address = coalesce((select auth.jwt()) ->> 'wallet_address', ''));
+
+create policy "Users update own savings goals"
+  on public.savings_goals for update
+  to anon, authenticated
   using (wallet_address = coalesce((select auth.jwt()) ->> 'wallet_address', ''))
   with check (wallet_address = coalesce((select auth.jwt()) ->> 'wallet_address', ''));
+
+create policy "Users delete own savings goals"
+  on public.savings_goals for delete
+  to anon, authenticated
+  using (wallet_address = coalesce((select auth.jwt()) ->> 'wallet_address', ''));
 
 drop policy if exists "Users read own detected sweeps" on public.detected_sweeps;
 create policy "Users read own detected sweeps"

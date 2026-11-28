@@ -134,6 +134,12 @@ export function UlyssesDashboard({
   const [txBusy, setTxBusy] = useState(false);
   const [simBusy, setSimBusy] = useState(false);
   const [faucetBusy, setFaucetBusy] = useState(false);
+  const [webhookBusy, setWebhookBusy] = useState(false);
+  const [webhookStatus, setWebhookStatus] = useState<{
+    connected: boolean;
+    watching: boolean;
+    watchedCount: number;
+  } | null>(null);
 
   // Send & Save state
   const [sendRecipient, setSendRecipient] = useState("");
@@ -266,6 +272,64 @@ export function UlyssesDashboard({
   useEffect(() => {
     refreshOnchainState();
   }, [refreshOnchainState]);
+
+  const refreshWebhookStatus = useCallback(async () => {
+    if (!publicKey) {
+      setWebhookStatus(null);
+      return;
+    }
+    try {
+      const res = await fetch(
+        `/api/webhooks/helius/register?wallet=${encodeURIComponent(publicKey.toBase58())}`
+      );
+      if (!res.ok) return;
+      const data = await res.json();
+      setWebhookStatus({
+        connected: Boolean(data.connected),
+        watching: Boolean(data.watching),
+        watchedCount: Number(data.watchedCount ?? 0),
+      });
+    } catch {
+      // Non-blocking status check
+    }
+  }, [publicKey]);
+
+  useEffect(() => {
+    refreshWebhookStatus();
+  }, [refreshWebhookStatus]);
+
+  const handleRegisterWebhook = async () => {
+    if (!publicKey) return;
+    setWebhookBusy(true);
+    try {
+      const res = await fetch("/api/webhooks/helius/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ walletAddress: publicKey.toBase58() }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.details || data.error);
+      setWebhookStatus({
+        connected: Boolean(data.connected),
+        watching: Boolean(data.watching),
+        watchedCount: Number(data.watchedCount ?? 0),
+      });
+      pushToast(
+        data.alreadyRegistered
+          ? "Helius Webhook Already Watching"
+          : "Wallet Enrolled in Helius Webhook",
+        `Devnet outgoing transfers for ${shortAddr(publicKey.toBase58())} are now monitored in real time.`
+      );
+    } catch (err) {
+      pushToast(
+        "Helius webhook enrollment failed",
+        err instanceof Error ? err.message : String(err),
+        "error"
+      );
+    } finally {
+      setWebhookBusy(false);
+    }
+  };
 
   const activeCoin: StablecoinOption = useMemo(() => {
     const mintStr = summary?.vault?.targetStablecoinMint.toBase58();
@@ -437,22 +501,16 @@ export function UlyssesDashboard({
       const syntheticSig = `demo-external-tx-${Date.now()}`;
       const txHash = await sha256Bytes(syntheticSig);
 
-      // Call Helius webhook parser to demonstrate detection pipeline
-      await fetch("/api/webhooks/helius", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          signature: syntheticSig,
-          feePayer: publicKey.toBase58(),
-          tokenTransfers: [
-            {
-              fromUserAccount: publicKey.toBase58(),
-              mint: vault.targetStablecoinMint.toBase58(),
-              tokenAmount: refNum,
-            },
-          ],
-        }),
-      }).catch(() => {});
+      // Ensure connected wallet is enrolled in the live Helius Devnet webhook
+      if (!webhookStatus?.watching) {
+        fetch("/api/webhooks/helius/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ walletAddress: publicKey.toBase58() }),
+        })
+          .then(() => refreshWebhookStatus())
+          .catch(() => {});
+      }
 
       const tx = await buildAutoSweepTx(connection, {
         sweeper: publicKey,
@@ -1450,7 +1508,17 @@ export function UlyssesDashboard({
                         &amp; executes delegated <code>auto_sweep</code>
                       </p>
                     </div>
-                    <Status tone="purple">Replay-Protected</Status>
+                    <Status
+                      tone={
+                        webhookStatus?.connected && webhookStatus.watching
+                          ? "green"
+                          : "purple"
+                      }
+                    >
+                      {webhookStatus?.connected && webhookStatus.watching
+                        ? "Helius Webhook Watching"
+                        : "Replay-Protected"}
+                    </Status>
                   </div>
 
                   <p style={{ marginTop: 12 }}>
@@ -1490,7 +1558,18 @@ export function UlyssesDashboard({
                     </span>
                   </div>
 
-                  <div style={{ display: "flex", gap: 10 }}>
+                  <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+                    {webhookStatus?.connected && !webhookStatus.watching && (
+                      <Button
+                        variant="secondary"
+                        disabled={webhookBusy || !publicKey}
+                        onClick={handleRegisterWebhook}
+                      >
+                        {webhookBusy
+                          ? "Enrolling..."
+                          : "Watch Wallet on Helius"}
+                      </Button>
+                    )}
                     {delegatedUi <= 0 && (
                       <Button
                         variant="secondary"

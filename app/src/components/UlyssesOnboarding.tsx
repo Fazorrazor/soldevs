@@ -198,6 +198,13 @@ export function UlyssesOnboarding({
         }).catch(() => {});
       }
 
+      // Automatically enroll the new vault owner wallet in the live Helius Devnet webhook
+      fetch("/api/webhooks/helius/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ walletAddress: publicKey.toBase58() }),
+      }).catch(() => {});
+
       setStep(5);
     } catch (err) {
       pushToast(
