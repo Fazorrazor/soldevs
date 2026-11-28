@@ -17,7 +17,6 @@ import {
 import {
   buildAddAllowlistTx,
   buildApproveDelegateTx,
-  buildAutoSweepTx,
   buildRemoveAllowlistTx,
   buildRevokeDelegateTx,
   buildSplitSendTx,
@@ -111,12 +110,6 @@ const NAV_GROUPS: { label: string; items: { name: Page; icon: string }[] }[] = [
   },
 ];
 
-async function sha256Bytes(text: string): Promise<Uint8Array> {
-  const encoded = new TextEncoder().encode(text);
-  const digest = await crypto.subtle.digest("SHA-256", encoded);
-  return new Uint8Array(digest);
-}
-
 export function UlyssesDashboard({
   initialMode,
   initialGoalName,
@@ -175,7 +168,6 @@ export function UlyssesDashboard({
   const [sendRecipient, setSendRecipient] = useState("");
   const [sendAmount, setSendAmount] = useState("100");
   const [sendSim, setSendSim] = useState<SimVerdict | null>(null);
-  const [sweepAmount, setSweepAmount] = useState("150");
 
   // Withdraw state
   const [withdrawDest, setWithdrawDest] = useState("");
@@ -642,56 +634,6 @@ export function UlyssesDashboard({
       pushToast(
         "Split-Send rejected",
         err instanceof Error ? err.message : String(err),
-        "error"
-      );
-    } finally {
-      setTxBusy(false);
-    }
-  };
-
-  const handleTestAutoSweep = async () => {
-    if (!publicKey || !vault) return;
-    setTxBusy(true);
-    try {
-      const refNum = Number(sweepAmount) || 0;
-      const refUnits = BigInt(Math.round(refNum * divisor));
-      const syntheticSig = `demo-external-tx-${Date.now()}`;
-      const txHash = await sha256Bytes(syntheticSig);
-
-      // Ensure connected wallet is enrolled in the live Helius Devnet webhook
-      if (!webhookStatus?.watching) {
-        fetch("/api/webhooks/helius/register", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ walletAddress: publicKey.toBase58() }),
-        })
-          .then(() => refreshWebhookStatus())
-          .catch(() => {});
-      }
-
-      const tx = await buildAutoSweepTx(connection, {
-        sweeper: publicKey,
-        owner: publicKey,
-        stablecoinMint: vault.targetStablecoinMint,
-        referenceTxAmountBaseUnits: refUnits,
-        txHash,
-      });
-      const sig = await sendTransaction(tx, connection);
-      await connection.confirmTransaction(sig, "confirmed");
-      const saved = (refNum * savingsPct) / 100;
-      pushToast(
-        "Delegated Auto-Sweep Confirmed",
-        `Detected ${formatUsd(refNum)} external tx → saved +${formatUsd(saved)} ${activeCoin.symbol} (replay-protected).`,
-        "success",
-        sig
-      );
-      await refreshOnchainState();
-    } catch (err) {
-      pushToast(
-        "Auto-Sweep failed",
-        err instanceof Error
-          ? `${err.message} — Approve an SPL delegate allowance in Savings Rules first.`
-          : String(err),
         "error"
       );
     } finally {
@@ -1863,247 +1805,138 @@ export function UlyssesDashboard({
                 </Status>
               </div>
 
-              <div className="two-col">
+              <div style={{ maxWidth: 680 }}>
                 <Card>
-                  <div className="card-head">
-                    <div>
-                      <h2>Atomic Split-Send ({activeCoin.symbol})</h2>
-                      <p>
-                        Calls <code>split_send</code> on Solana Devnet
-                      </p>
-                    </div>
-                    <Status tone="blue">
-                      Wallet: {formatUsd(ownerBalanceUi)}
-                    </Status>
+                <div className="card-head">
+                  <div>
+                    <h2>Atomic Split-Send ({activeCoin.symbol})</h2>
+                    <p>
+                      Calls <code>split_send</code> on Solana Devnet
+                    </p>
                   </div>
+                  <Status tone="blue">
+                    Wallet: {formatUsd(ownerBalanceUi)}
+                  </Status>
+                </div>
 
-                  {allowlist.length > 0 && (
-                    <div style={{ marginTop: 14 }}>
-                      <small
-                        style={{
-                          fontSize: 12,
-                          fontWeight: 600,
-                          color: "var(--text-secondary)",
-                        }}
-                      >
-                        Trusted Allowlist Quick-Pick
-                      </small>
-                      <div className="chips" style={{ marginTop: 8 }}>
-                        {allowlist.map((entry) => (
-                          <button
-                            key={entry.address.toBase58()}
-                            type="button"
-                            className={
-                              sendRecipient === entry.recipient.toBase58()
-                                ? "active"
-                                : ""
-                            }
-                            onClick={() =>
-                              setSendRecipient(entry.recipient.toBase58())
-                            }
-                          >
-                            <Icon name="shield" size={13} />
-                            {entry.label} ({shortAddr(entry.recipient.toBase58())}
-                            )
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  <label className="ulysses-field">
-                    Recipient Solana Address (defaults to self if blank)
-                    <input
-                      name="recipient"
-                      autoComplete="off"
-                      spellCheck={false}
-                      value={sendRecipient}
-                      onChange={(e) => setSendRecipient(e.target.value)}
-                      placeholder={
-                        publicKey?.toBase58() ?? "Enter Solana address…"
-                      }
-                    />
-                  </label>
-
-                  <label className="ulysses-field">
-                    Total Transfer Amount ({activeCoin.symbol})
-                    <div className="amount-input">
-                      <span>$</span>
-                      <input
-                        name="sendAmount"
-                        type="number"
-                        inputMode="decimal"
-                        min="0"
-                        value={sendAmount}
-                        onChange={(e) => {
-                          setSendAmount(e.target.value);
-                          setSendSim(null);
-                        }}
-                      />
-                      <b>{activeCoin.symbol}</b>
-                    </div>
-                  </label>
-
-                  <div className="form-summary">
-                    <span>
-                      Sent to recipient <b>{formatUsd(splitNetNum)}</b>
-                    </span>
-                    <span>
-                      Auto-saved to Vault ({savingsPct}%){" "}
-                      <b style={{ color: "var(--success)" }}>
-                        +{formatUsd(splitSavedNum)} {activeCoin.symbol}
-                      </b>
-                    </span>
-                    <span>
-                      Daily firewall usage{" "}
-                      <b>
-                        {formatUsd(spentTodayUi)} /{" "}
-                        {dailyLimitUi > 0 ? formatUsd(dailyLimitUi) : "∞"}
-                      </b>
-                    </span>
-                  </div>
-
-                  {sendSim && (
-                    <div
-                      role="status"
-                      className={`notice ${sendSim.safeToSign ? "success-notice" : "error-notice"}`}
-                      style={{ marginBottom: 16 }}
+                {allowlist.length > 0 && (
+                  <div style={{ marginTop: 14 }}>
+                    <small
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 600,
+                        color: "var(--text-secondary)",
+                      }}
                     >
-                      <Icon name={sendSim.safeToSign ? "check" : "shield"} />
-                      <div>
-                        <b>
-                          {sendSim.safeToSign
-                            ? "Pre-Sign Simulation: Safe to Sign"
-                            : "Blocked by Pre-Sign Firewall"}
-                        </b>
-                        <p>
-                          {sendSim.summary} (
-                          <span className="mono">{sendSim.unitsConsumed}</span>{" "}
-                          CU)
-                        </p>
-                      </div>
-                    </div>
-                  )}
-
-                  <div style={{ display: "flex", gap: 10 }}>
-                    <Button
-                      icon="send"
-                      disabled={txBusy || !vault}
-                      onClick={handleSplitSend}
-                    >
-                      {txBusy ? "Confirming…" : "Sign & Split-Send"}
-                    </Button>
-                  </div>
-                </Card>
-
-                <Card>
-                  <div className="card-head">
-                    <div>
-                      <h2>External Wallet Auto-Sweep Demo</h2>
-                      <p>
-                        Detects an outgoing tx via{" "}
-                        <code>/api/webhooks/helius</code> &amp; executes
-                        delegated <code>auto_sweep</code>
-                      </p>
-                    </div>
-                    <Status
-                      tone={
-                        webhookStatus?.connected && webhookStatus.watching
-                          ? "green"
-                          : "accent"
-                      }
-                    >
-                      {webhookStatus?.connected && webhookStatus.watching
-                        ? "Helius Webhook Watching"
-                        : "Replay-Protected"}
-                    </Status>
-                  </div>
-
-                  <p style={{ marginTop: 12 }}>
-                    Demonstrates how external wallet activity triggers your{" "}
-                    <b>{savingsPct}%</b> deduction using your capped SPL Token
-                    delegate allowance (currently{" "}
-                    <b className="tnum">
-                      {formatUsd(delegatedUi)} {activeCoin.symbol}
-                    </b>
-                    ).
-                  </p>
-
-                  <label className="ulysses-field">
-                    Simulated External Outgoing Tx Amount ({activeCoin.symbol})
-                    <div className="amount-input">
-                      <span>$</span>
-                      <input
-                        name="sweepAmount"
-                        type="number"
-                        inputMode="decimal"
-                        min="1"
-                        value={sweepAmount}
-                        onChange={(e) => setSweepAmount(e.target.value)}
-                      />
-                      <b>{activeCoin.symbol}</b>
-                    </div>
-                  </label>
-
-                  <div className="form-summary">
-                    <span>
-                      Calculated savings deduction ({savingsPct}%){" "}
-                      <b style={{ color: "var(--success)" }}>
-                        +
-                        {formatUsd(
-                          ((Number(sweepAmount) || 0) * savingsPct) / 100
-                        )}{" "}
-                        {activeCoin.symbol}
-                      </b>
-                    </span>
-                    <span>
-                      Replay protection <b>Unique ProcessedTx PDA</b>
-                    </span>
-                  </div>
-
-                  <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-                    {webhookStatus?.connected && !webhookStatus.watching && (
-                      <Button
-                        variant="secondary"
-                        disabled={webhookBusy || !publicKey}
-                        onClick={handleRegisterWebhook}
-                      >
-                        {webhookBusy
-                          ? "Enrolling…"
-                          : "Watch Wallet on Helius"}
-                      </Button>
-                    )}
-                    {DEFAULT_SWEEPER_PUBKEY &&
-                      vault &&
-                      !vault.sweeperAuthority.equals(DEFAULT_SWEEPER_PUBKEY) && (
-                        <Button
-                          variant="secondary"
-                          disabled={txBusy}
-                          onClick={handleAuthorizeRelayer}
+                      Trusted Allowlist Quick-Pick
+                    </small>
+                    <div className="chips" style={{ marginTop: 8 }}>
+                      {allowlist.map((entry) => (
+                        <button
+                          key={entry.address.toBase58()}
+                          type="button"
+                          className={
+                            sendRecipient === entry.recipient.toBase58()
+                              ? "active"
+                              : ""
+                          }
+                          onClick={() =>
+                            setSendRecipient(entry.recipient.toBase58())
+                          }
                         >
-                          {txBusy
-                            ? "Authorizing…"
-                            : "Authorize Relayer Auto-Sweep"}
-                        </Button>
-                      )}
-                    {delegatedUi <= 0 && (
-                      <Button
-                        variant="secondary"
-                        disabled={txBusy || !vault}
-                        onClick={handleApproveDelegate}
-                      >
-                        Approve Delegate First
-                      </Button>
-                    )}
-                    <Button
-                      icon="swap"
-                      disabled={txBusy || !vault}
-                      onClick={handleTestAutoSweep}
-                    >
-                      {txBusy ? "Sweeping…" : "Run Live Auto-Sweep"}
-                    </Button>
+                          <Icon name="shield" size={13} />
+                          {entry.label} ({shortAddr(entry.recipient.toBase58())}
+                          )
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </Card>
+                )}
+
+                <label className="ulysses-field">
+                  Recipient Solana Address (defaults to self if blank)
+                  <input
+                    name="recipient"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={sendRecipient}
+                    onChange={(e) => setSendRecipient(e.target.value)}
+                    placeholder={
+                      publicKey?.toBase58() ?? "Enter Solana address…"
+                    }
+                  />
+                </label>
+
+                <label className="ulysses-field">
+                  Total Transfer Amount ({activeCoin.symbol})
+                  <div className="amount-input">
+                    <span>$</span>
+                    <input
+                      name="sendAmount"
+                      type="number"
+                      inputMode="decimal"
+                      min="0"
+                      value={sendAmount}
+                      onChange={(e) => {
+                        setSendAmount(e.target.value);
+                        setSendSim(null);
+                      }}
+                    />
+                    <b>{activeCoin.symbol}</b>
+                  </div>
+                </label>
+
+                <div className="form-summary">
+                  <span>
+                    Sent to recipient <b>{formatUsd(splitNetNum)}</b>
+                  </span>
+                  <span>
+                    Auto-saved to Vault ({savingsPct}%){" "}
+                    <b style={{ color: "var(--success)" }}>
+                      +{formatUsd(splitSavedNum)} {activeCoin.symbol}
+                    </b>
+                  </span>
+                  <span>
+                    Daily firewall usage{" "}
+                    <b>
+                      {formatUsd(spentTodayUi)} /{" "}
+                      {dailyLimitUi > 0 ? formatUsd(dailyLimitUi) : "∞"}
+                    </b>
+                  </span>
+                </div>
+
+                {sendSim && (
+                  <div
+                    role="status"
+                    className={`notice ${sendSim.safeToSign ? "success-notice" : "error-notice"}`}
+                    style={{ marginBottom: 16 }}
+                  >
+                    <Icon name={sendSim.safeToSign ? "check" : "shield"} />
+                    <div>
+                      <b>
+                        {sendSim.safeToSign
+                          ? "Pre-Sign Simulation: Safe to Sign"
+                          : "Blocked by Pre-Sign Firewall"}
+                      </b>
+                      <p>
+                        {sendSim.summary} (
+                        <span className="mono">{sendSim.unitsConsumed}</span>{" "}
+                        CU)
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                <div style={{ display: "flex", gap: 10 }}>
+                  <Button
+                    icon="send"
+                    disabled={txBusy || !vault}
+                    onClick={handleSplitSend}
+                  >
+                    {txBusy ? "Confirming…" : "Sign & Split-Send"}
+                  </Button>
+                </div>
+              </Card>
               </div>
             </>
           )}
@@ -2852,6 +2685,44 @@ export function UlyssesDashboard({
                         >
                           Revoke Delegation
                         </Button>
+                      </div>
+                      <div className="permission">
+                        <div>
+                          <b>Helius Background Auto-Save</b>
+                          <p>
+                            {webhookStatus?.connected && webhookStatus.watching
+                              ? "Webhook is watching your Devnet wallet for outgoing transfers."
+                              : "Enroll your wallet so external transfers trigger auto-save."}
+                          </p>
+                        </div>
+                        <div style={{ display: "flex", gap: 8 }}>
+                          {webhookStatus?.connected && !webhookStatus.watching ? (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              disabled={webhookBusy || !publicKey}
+                              onClick={handleRegisterWebhook}
+                            >
+                              {webhookBusy ? "Enrolling…" : "Watch Wallet"}
+                            </Button>
+                          ) : (
+                            <Status tone="green">Watching</Status>
+                          )}
+                          {DEFAULT_SWEEPER_PUBKEY &&
+                            vault &&
+                            !vault.sweeperAuthority.equals(
+                              DEFAULT_SWEEPER_PUBKEY
+                            ) && (
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                disabled={txBusy}
+                                onClick={handleAuthorizeRelayer}
+                              >
+                                {txBusy ? "Authorizing…" : "Authorize Relayer"}
+                              </Button>
+                            )}
+                        </div>
                       </div>
                     </Card>
                   )}
