@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { useWalletModal } from "@solana/wallet-adapter-react-ui";
 import {
@@ -255,255 +255,419 @@ export function UlyssesDashboard({
     []
   );
 
-  const refreshOnchainState = useCallback(async () => {
-    if (!publicKey) return;
-    setLoadingState(true);
-    try {
-      const [
-        vSummary,
-        entries,
-        lamports,
-        walletSigs,
-        backendData,
-        priceData,
-        goalsData,
-      ] = await Promise.all([
-        fetchVaultSummary(connection, publicKey),
-        fetchAllowlistEntries(connection, publicKey).catch(() => []),
-        connection.getBalance(publicKey).catch(() => 0),
-        connection
-          .getSignaturesForAddress(publicKey, { limit: 20 })
-          .catch(() => []),
-        fetch(
-          `/api/transactions?wallet=${encodeURIComponent(publicKey.toBase58())}`
+  // Optimistic in-flight activity cache & background sync timers
+  const pendingOptimisticRef = useRef<
+    Map<string, ActivityEntry & { ts: number; expiresAt: number }>
+  >(new Map());
+  const syncTimersRef = useRef<number[]>([]);
+
+  const addOptimisticActivity = useCallback((entry: ActivityEntry) => {
+    const now = Date.now();
+    pendingOptimisticRef.current.set(entry.signature, {
+      ...entry,
+      ts: now,
+      expiresAt: now + 30_000,
+    });
+    setOnchainActivity((prev) => [
+      entry,
+      ...prev.filter((item) => item.signature !== entry.signature),
+    ]);
+  }, []);
+
+  const updateOptimisticActivity = useCallback(
+    (signature: string, patch: Partial<ActivityEntry>) => {
+      const existing = pendingOptimisticRef.current.get(signature);
+      if (existing) {
+        pendingOptimisticRef.current.set(signature, {
+          ...existing,
+          ...patch,
+          expiresAt: Date.now() + 20_000,
+        });
+      }
+      setOnchainActivity((prev) =>
+        prev.map((item) =>
+          item.signature === signature ? { ...item, ...patch } : item
         )
-          .then((r) => (r.ok ? r.json() : { sweeps: [], alerts: [] }))
-          .catch(() => ({ sweeps: [], alerts: [] })),
-        fetch("/api/price")
-          .then((r) => (r.ok ? r.json() : null))
-          .catch(() => null),
-        fetch(`/api/goals?wallet=${encodeURIComponent(publicKey.toBase58())}`)
-          .then((r) => (r.ok ? r.json() : { goals: [] }))
-          .catch(() => ({ goals: [] })),
-      ]);
+      );
+    },
+    []
+  );
 
-      setSummary(vSummary);
-      setAllowlist(entries);
-      setSolBalance(lamports / 1e9);
+  const removeOptimisticActivity = useCallback((signature: string) => {
+    pendingOptimisticRef.current.delete(signature);
+    setOnchainActivity((prev) =>
+      prev.filter((item) => item.signature !== signature)
+    );
+  }, []);
 
-      const firstGoal = Array.isArray(goalsData?.goals)
-        ? goalsData.goals.find(
-            (g: { status?: string; target_amount_usd?: number }) =>
-              g.status !== "archived" && Number(g.target_amount_usd) > 0
+  const refreshOnchainState = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      if (!publicKey) return;
+      const silent = Boolean(opts?.silent);
+      if (!silent) setLoadingState(true);
+      try {
+        const [
+          vSummary,
+          entries,
+          lamports,
+          walletSigs,
+          backendData,
+          priceData,
+          goalsData,
+        ] = await Promise.all([
+          fetchVaultSummary(connection, publicKey),
+          fetchAllowlistEntries(connection, publicKey).catch(() => []),
+          connection.getBalance(publicKey).catch(() => 0),
+          connection
+            .getSignaturesForAddress(publicKey, { limit: 20 })
+            .catch(() => []),
+          fetch(
+            `/api/transactions?wallet=${encodeURIComponent(publicKey.toBase58())}`
           )
-        : null;
-      if (firstGoal) {
-        setGoalName(String(firstGoal.title ?? "Savings goal"));
-        setTargetAmount(Number(firstGoal.target_amount_usd) || 0);
-        setMode("Target");
-      }
+            .then((r) => (r.ok ? r.json() : { sweeps: [], alerts: [] }))
+            .catch(() => ({ sweeps: [], alerts: [] })),
+          fetch("/api/price")
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null),
+          fetch(`/api/goals?wallet=${encodeURIComponent(publicKey.toBase58())}`)
+            .then((r) => (r.ok ? r.json() : { goals: [] }))
+            .catch(() => ({ goals: [] })),
+        ]);
 
-      if (priceData && Number.isFinite(Number(priceData.priceUsd))) {
-        setSolPriceUsd(Number(priceData.priceUsd));
-        setSolPriceSource(String(priceData.source ?? "jupiter"));
-      }
+        setSummary(vSummary);
+        setAllowlist(entries);
+        setSolBalance(lamports / 1e9);
 
-      if (vSummary.vault) {
-        const div = 10 ** vSummary.decimals;
-        setEditRatePct(vSummary.vault.savingsBps / 100);
-        setEditDailyCap(String(Number(vSummary.vault.dailyLimit) / div));
-      }
+        const firstGoal = Array.isArray(goalsData?.goals)
+          ? goalsData.goals.find(
+              (g: { status?: string; target_amount_usd?: number }) =>
+                g.status !== "archived" && Number(g.target_amount_usd) > 0
+            )
+          : null;
+        if (firstGoal) {
+          setGoalName(String(firstGoal.title ?? "Savings goal"));
+          setTargetAmount(Number(firstGoal.target_amount_usd) || 0);
+          setMode("Target");
+        }
 
-      const vaultSigs = vSummary.vault
-        ? await connection
-            .getSignaturesForAddress(vSummary.vault.address, { limit: 20 })
-            .catch(() => [])
-        : [];
+        if (priceData && Number.isFinite(Number(priceData.priceUsd))) {
+          setSolPriceUsd(Number(priceData.priceUsd));
+          setSolPriceSource(String(priceData.source ?? "jupiter"));
+        }
 
-      const dateFmt = new Intl.DateTimeFormat(undefined, {
-        month: "short",
-        day: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-      });
+        if (vSummary.vault) {
+          const div = 10 ** vSummary.decimals;
+          setEditRatePct(vSummary.vault.savingsBps / 100);
+          setEditDailyCap(String(Number(vSummary.vault.dailyLimit) / div));
+        }
 
-      const seen = new Set<string>();
-      const merged: Array<ActivityEntry & { ts: number }> = [];
+        const vaultSigs = vSummary.vault
+          ? await connection
+              .getSignaturesForAddress(vSummary.vault.address, { limit: 20 })
+              .catch(() => [])
+          : [];
 
-      interface SweepRow {
-        source_signature: string;
-        sweep_signature?: string | null;
-        source_asset: string;
-        reference_amount: number | string;
-        saved_amount: number | string;
-        target_stablecoin: string;
-        mode?: string;
-        status: string;
-        error_message?: string | null;
-        created_at: string;
-      }
-
-      const sweeps: SweepRow[] = Array.isArray(backendData?.sweeps)
-        ? backendData.sweeps
-        : [];
-
-      for (const s of sweeps) {
-        const displaySig = s.sweep_signature || s.source_signature;
-        if (!displaySig) continue;
-        seen.add(s.source_signature);
-        if (s.sweep_signature) seen.add(s.sweep_signature);
-
-        const ts = Date.parse(s.created_at) || Date.now();
-        const refAmt = Number(s.reference_amount) || 0;
-        const savedAmt = Number(s.saved_amount) || 0;
-        const isSol = s.source_asset === "SOL";
-        const isSolSwap = s.mode === "sol_swap_save";
-
-        const title = isSolSwap
-          ? `Sent ${refAmt.toFixed(refAmt < 1 ? 3 : 2)} SOL & Saved`
-          : isSol
-            ? `Wallet SOL Transfer (${refAmt.toFixed(refAmt < 1 ? 3 : 2)} SOL)`
-            : `External Transfer Auto-Save`;
-
-        const contribution =
-          s.status === "swept"
-            ? `+${formatUsd(savedAmt)} ${s.target_stablecoin}`
-            : s.status === "failed"
-              ? `Failed · needs ${s.target_stablecoin}`
-              : s.status === "blocked"
-                ? "Skipped (Paused)"
-                : "Pending";
-
-        const statusLabel =
-          s.status === "swept"
-            ? "Saved"
-            : s.status === "failed"
-              ? "Failed"
-              : s.status === "blocked"
-                ? "Paused"
-                : "Pending";
-
-        const tone: ActivityEntry["tone"] =
-          s.status === "swept"
-            ? "green"
-            : s.status === "failed"
-              ? "red"
-              : s.status === "blocked"
-                ? "orange"
-                : "blue";
-
-        merged.push({
-          ts,
-          signature: displaySig,
-          title,
-          type: isSolSwap ? "SOL Send & Save" : "Auto-Save",
-          date: dateFmt.format(new Date(ts)),
-          amount: shortAddr(displaySig),
-          contribution,
-          status: statusLabel,
-          tone,
+        const dateFmt = new Intl.DateTimeFormat(undefined, {
+          month: "short",
+          day: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
         });
+
+        const seen = new Set<string>();
+        const merged: Array<ActivityEntry & { ts: number }> = [];
+
+        interface SweepRow {
+          source_signature: string;
+          sweep_signature?: string | null;
+          source_asset: string;
+          reference_amount: number | string;
+          saved_amount: number | string;
+          target_stablecoin: string;
+          mode?: string;
+          status: string;
+          error_message?: string | null;
+          created_at: string;
+        }
+
+        const sweeps: SweepRow[] = Array.isArray(backendData?.sweeps)
+          ? backendData.sweeps
+          : [];
+
+        for (const s of sweeps) {
+          const displaySig = s.sweep_signature || s.source_signature;
+          if (!displaySig) continue;
+          seen.add(s.source_signature);
+          if (s.sweep_signature) seen.add(s.sweep_signature);
+          // Clear any matching optimistic placeholder once persisted
+          pendingOptimisticRef.current.delete(s.source_signature);
+          if (s.sweep_signature) {
+            pendingOptimisticRef.current.delete(s.sweep_signature);
+          }
+
+          const ts = Date.parse(s.created_at) || Date.now();
+          const refAmt = Number(s.reference_amount) || 0;
+          const savedAmt = Number(s.saved_amount) || 0;
+          const isSol = s.source_asset === "SOL";
+          const isSolSwap = s.mode === "sol_swap_save";
+
+          const title = isSolSwap
+            ? `Sent ${refAmt.toFixed(refAmt < 1 ? 3 : 2)} SOL & Saved`
+            : isSol
+              ? `Wallet SOL Transfer (${refAmt.toFixed(refAmt < 1 ? 3 : 2)} SOL)`
+              : `External Transfer Auto-Save`;
+
+          const contribution =
+            s.status === "swept"
+              ? `+${formatUsd(savedAmt)} ${s.target_stablecoin}`
+              : s.status === "failed"
+                ? `Failed · needs ${s.target_stablecoin}`
+                : s.status === "blocked"
+                  ? "Skipped (Paused)"
+                  : "Pending";
+
+          const statusLabel =
+            s.status === "swept"
+              ? "Saved"
+              : s.status === "failed"
+                ? "Failed"
+                : s.status === "blocked"
+                  ? "Paused"
+                  : "Pending";
+
+          const tone: ActivityEntry["tone"] =
+            s.status === "swept"
+              ? "green"
+              : s.status === "failed"
+                ? "red"
+                : s.status === "blocked"
+                  ? "orange"
+                  : "blue";
+
+          merged.push({
+            ts,
+            signature: displaySig,
+            title,
+            type: isSolSwap ? "SOL Send & Save" : "Auto-Save",
+            date: dateFmt.format(new Date(ts)),
+            amount: shortAddr(displaySig),
+            contribution,
+            status: statusLabel,
+            tone,
+          });
+        }
+
+        const rulePctLabel = vSummary.vault
+          ? `${(vSummary.vault.savingsBps / 100).toFixed(1)}% rule`
+          : "Savings";
+
+        for (const s of vaultSigs) {
+          if (seen.has(s.signature)) continue;
+          seen.add(s.signature);
+          pendingOptimisticRef.current.delete(s.signature);
+          const ts = s.blockTime ? s.blockTime * 1000 : 0;
+          merged.push({
+            ts,
+            signature: s.signature,
+            title: s.err ? "Failed Savings Activity" : "Savings Account Activity",
+            type: "Savings Vault",
+            date: ts ? dateFmt.format(new Date(ts)) : "Recent",
+            amount: shortAddr(s.signature),
+            contribution: rulePctLabel,
+            status: s.err ? "Failed" : "Confirmed",
+            tone: s.err ? "red" : "green",
+          });
+        }
+
+        for (const s of walletSigs) {
+          if (seen.has(s.signature)) continue;
+          seen.add(s.signature);
+          pendingOptimisticRef.current.delete(s.signature);
+          const ts = s.blockTime ? s.blockTime * 1000 : 0;
+          merged.push({
+            ts,
+            signature: s.signature,
+            title: s.err ? "Failed Wallet Transfer" : "Connected Wallet Transfer",
+            type: "Wallet Activity",
+            date: ts ? dateFmt.format(new Date(ts)) : "Recent",
+            amount: shortAddr(s.signature),
+            contribution: "Wallet tx",
+            status: s.err ? "Failed" : "Confirmed",
+            tone: s.err ? "red" : "green",
+          });
+        }
+
+        // Preserve still-in-flight optimistic items until confirmed/indexed
+        const now = Date.now();
+        for (const [sig, opt] of pendingOptimisticRef.current.entries()) {
+          if (opt.expiresAt < now) {
+            pendingOptimisticRef.current.delete(sig);
+            continue;
+          }
+          if (!seen.has(sig)) {
+            merged.push(opt);
+          }
+        }
+
+        merged.sort((a, b) => b.ts - a.ts);
+        setOnchainActivity(
+          merged.slice(0, 30).map((entry) => ({
+            signature: entry.signature,
+            title: entry.title,
+            type: entry.type,
+            date: entry.date,
+            amount: entry.amount,
+            contribution: entry.contribution,
+            status: entry.status,
+            tone: entry.tone,
+          }))
+        );
+
+        interface AlertRow {
+          id: string;
+          severity: string;
+          title: string;
+          message: string;
+          created_at: string;
+        }
+
+        const serverAlerts: AlertRow[] = Array.isArray(backendData?.alerts)
+          ? backendData.alerts
+          : [];
+        if (serverAlerts.length > 0) {
+          setNotices((prev) => {
+            const existingIds = new Set(prev.map((n) => n.id));
+            const incoming: NoticeItem[] = serverAlerts
+              .filter((a) => !existingIds.has(`db-${a.id}`))
+              .map((a) => ({
+                id: `db-${a.id}`,
+                title: a.title,
+                body: a.message,
+                time: dateFmt.format(new Date(a.created_at)),
+                tone:
+                  a.severity === "critical"
+                    ? "red"
+                    : a.severity === "warning"
+                      ? "orange"
+                      : "green",
+                icon: a.severity === "critical" ? "shield" : "check",
+                unread: false,
+              }));
+            return incoming.length > 0 ? [...incoming, ...prev] : prev;
+          });
+        }
+      } catch (err) {
+        if (!silent) {
+          pushToast(
+            "Failed to sync account state",
+            err instanceof Error ? err.message : String(err),
+            "error"
+          );
+        }
+      } finally {
+        if (!silent) setLoadingState(false);
       }
+    },
+    [connection, publicKey, pushToast]
+  );
 
-      const rulePctLabel = vSummary.vault
-        ? `${(vSummary.vault.savingsBps / 100).toFixed(1)}% rule`
-        : "Savings";
-
-      for (const s of vaultSigs) {
-        if (seen.has(s.signature)) continue;
-        seen.add(s.signature);
-        const ts = s.blockTime ? s.blockTime * 1000 : 0;
-        merged.push({
-          ts,
-          signature: s.signature,
-          title: s.err ? "Failed Savings Activity" : "Savings Account Activity",
-          type: "Savings Vault",
-          date: ts ? dateFmt.format(new Date(ts)) : "Recent",
-          amount: shortAddr(s.signature),
-          contribution: rulePctLabel,
-          status: s.err ? "Failed" : "Confirmed",
-          tone: s.err ? "red" : "green",
-        });
+  const scheduleBackgroundReconcile = useCallback(
+    (delaysMs: number[] = [1500, 5000]) => {
+      for (const delay of delaysMs) {
+        const timerId = window.setTimeout(() => {
+          void refreshOnchainState({ silent: true });
+        }, delay);
+        syncTimersRef.current.push(timerId);
       }
-
-      for (const s of walletSigs) {
-        if (seen.has(s.signature)) continue;
-        seen.add(s.signature);
-        const ts = s.blockTime ? s.blockTime * 1000 : 0;
-        merged.push({
-          ts,
-          signature: s.signature,
-          title: s.err ? "Failed Wallet Transfer" : "Connected Wallet Transfer",
-          type: "Wallet Activity",
-          date: ts ? dateFmt.format(new Date(ts)) : "Recent",
-          amount: shortAddr(s.signature),
-          contribution: "Wallet tx",
-          status: s.err ? "Failed" : "Confirmed",
-          tone: s.err ? "red" : "green",
-        });
-      }
-
-      merged.sort((a, b) => b.ts - a.ts);
-      setOnchainActivity(
-        merged.slice(0, 30).map((entry) => ({
-          signature: entry.signature,
-          title: entry.title,
-          type: entry.type,
-          date: entry.date,
-          amount: entry.amount,
-          contribution: entry.contribution,
-          status: entry.status,
-          tone: entry.tone,
-        }))
-      );
-
-      interface AlertRow {
-        id: string;
-        severity: string;
-        title: string;
-        message: string;
-        created_at: string;
-      }
-
-      const serverAlerts: AlertRow[] = Array.isArray(backendData?.alerts)
-        ? backendData.alerts
-        : [];
-      if (serverAlerts.length > 0) {
-        setNotices((prev) => {
-          const existingIds = new Set(prev.map((n) => n.id));
-          const incoming: NoticeItem[] = serverAlerts
-            .filter((a) => !existingIds.has(`db-${a.id}`))
-            .map((a) => ({
-              id: `db-${a.id}`,
-              title: a.title,
-              body: a.message,
-              time: dateFmt.format(new Date(a.created_at)),
-              tone:
-                a.severity === "critical"
-                  ? "red"
-                  : a.severity === "warning"
-                    ? "orange"
-                    : "green",
-              icon: a.severity === "critical" ? "shield" : "check",
-              unread: false,
-            }));
-          return incoming.length > 0 ? [...incoming, ...prev] : prev;
-        });
-      }
-    } catch (err) {
-      pushToast(
-        "Failed to sync account state",
-        err instanceof Error ? err.message : String(err),
-        "error"
-      );
-    } finally {
-      setLoadingState(false);
-    }
-  }, [connection, publicKey, pushToast]);
+    },
+    [refreshOnchainState]
+  );
 
   useEffect(() => {
-    refreshOnchainState();
+    const timers = syncTimersRef.current;
+    return () => {
+      for (const id of timers) window.clearTimeout(id);
+    };
+  }, []);
+
+  useEffect(() => {
+    void refreshOnchainState();
   }, [refreshOnchainState]);
+
+  // Real-time Solana WebSocket listeners + silent SWR polling for external wallet & webhook updates
+  const vaultAddrKey = summary?.vault?.address.toBase58() ?? "";
+  const vaultAtaKey = summary?.vaultTokenAccount?.toBase58() ?? "";
+
+  useEffect(() => {
+    if (!publicKey) return;
+
+    let debounceTimer: number | null = null;
+    const triggerLiveSync = () => {
+      if (debounceTimer) window.clearTimeout(debounceTimer);
+      debounceTimer = window.setTimeout(() => {
+        void refreshOnchainState({ silent: true });
+        scheduleBackgroundReconcile([3500]);
+      }, 450);
+    };
+
+    const subIds: number[] = [];
+    try {
+      subIds.push(
+        connection.onAccountChange(publicKey, triggerLiveSync, "confirmed")
+      );
+      if (vaultAddrKey) {
+        subIds.push(
+          connection.onAccountChange(
+            new PublicKey(vaultAddrKey),
+            triggerLiveSync,
+            "confirmed"
+          )
+        );
+      }
+      if (vaultAtaKey) {
+        subIds.push(
+          connection.onAccountChange(
+            new PublicKey(vaultAtaKey),
+            triggerLiveSync,
+            "confirmed"
+          )
+        );
+      }
+    } catch {
+      // Ignore WebSocket subscription errors; polling fallback still runs
+    }
+
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === "visible") {
+        void refreshOnchainState({ silent: true });
+      }
+    };
+    window.addEventListener("focus", onFocusOrVisible);
+    document.addEventListener("visibilitychange", onFocusOrVisible);
+
+    const pollId = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void refreshOnchainState({ silent: true });
+      }
+    }, 12_000);
+
+    return () => {
+      if (debounceTimer) window.clearTimeout(debounceTimer);
+      window.removeEventListener("focus", onFocusOrVisible);
+      document.removeEventListener("visibilitychange", onFocusOrVisible);
+      window.clearInterval(pollId);
+      for (const id of subIds) {
+        connection.removeAccountChangeListener(id).catch(() => {});
+      }
+    };
+  }, [
+    connection,
+    publicKey,
+    vaultAddrKey,
+    vaultAtaKey,
+    refreshOnchainState,
+    scheduleBackgroundReconcile,
+  ]);
 
   const refreshWebhookStatus = useCallback(async () => {
     if (!publicKey) {
@@ -565,24 +729,53 @@ export function UlyssesDashboard({
 
   const handleAuthorizeRelayer = async () => {
     if (!publicKey || !vault || !DEFAULT_SWEEPER_PUBKEY) return;
+    const sweeperPk = DEFAULT_SWEEPER_PUBKEY;
     setTxBusy(true);
     try {
       const tx = await buildUpdateRulesTx(connection, {
         owner: publicKey,
-        sweeperAuthority: DEFAULT_SWEEPER_PUBKEY,
+        sweeperAuthority: sweeperPk,
       });
       const sig = await sendTransaction(tx, connection);
-      await connection.confirmTransaction(sig, "confirmed");
+
+      // Instant optimistic update
+      const prevSummary = summary;
+      setSummary((prev) =>
+        prev && prev.vault
+          ? {
+              ...prev,
+              vault: {
+                ...prev.vault,
+                sweeperAuthority: sweeperPk,
+              },
+            }
+          : prev
+      );
       pushToast(
-        "Relayer Auto-Sweep Authorized",
-        `Helius relayer ${shortAddr(DEFAULT_SWEEPER_PUBKEY.toBase58())} can now execute replay-protected sweeps under your capped delegate allowance.`,
+        "Auto-Save Relayer Authorized",
+        "Automatic background savings are now enabled for your wallet.",
         "success",
         sig
       );
-      await refreshOnchainState();
+      setTxBusy(false);
+
+      void (async () => {
+        try {
+          await connection.confirmTransaction(sig, "confirmed");
+          scheduleBackgroundReconcile([500, 3000]);
+        } catch (err) {
+          setSummary(prevSummary);
+          pushToast(
+            "Authorization failed to confirm",
+            err instanceof Error ? err.message : String(err),
+            "error"
+          );
+          void refreshOnchainState({ silent: true });
+        }
+      })();
     } catch (err) {
       pushToast(
-        "Relayer authorization failed",
+        "Authorization failed",
         err instanceof Error ? err.message : String(err),
         "error"
       );
@@ -751,35 +944,58 @@ export function UlyssesDashboard({
 
   const handleFaucet = async (symbol: "USDC" | "USDT") => {
     if (!publicKey) return;
+    const prevSummary = summary;
     setFaucetBusy(true);
-    try {
-      const res = await fetch("/api/faucet", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          walletAddress: publicKey.toBase58(),
-          symbol,
-          amount: 500,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.details || data.error);
-      pushToast(
-        `Minted 500 Devnet ${symbol}`,
-        "Funds arrived in your connected wallet.",
-        "success",
-        data.signature
+
+    // Optimistic balance update for active coin
+    if (symbol === activeCoin.symbol) {
+      setSummary((prev) =>
+        prev
+          ? {
+              ...prev,
+              ownerTokenBalanceUi: prev.ownerTokenBalanceUi + 500,
+              ownerTokenBalanceRaw:
+                prev.ownerTokenBalanceRaw + BigInt(500 * 10 ** prev.decimals),
+            }
+          : prev
       );
-      await refreshOnchainState();
-    } catch (err) {
-      pushToast(
-        "Faucet request failed",
-        err instanceof Error ? err.message : String(err),
-        "error"
-      );
-    } finally {
-      setFaucetBusy(false);
     }
+    pushToast(
+      `Minting 500 ${symbol}…`,
+      "Your balance has been updated and is confirming in the background.",
+      "info"
+    );
+    setFaucetBusy(false);
+
+    void (async () => {
+      try {
+        const res = await fetch("/api/faucet", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            walletAddress: publicKey.toBase58(),
+            symbol,
+            amount: 500,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.details || data.error);
+        pushToast(
+          `Minted 500 ${symbol}`,
+          "Test funds confirmed in your connected wallet.",
+          "success",
+          data.signature
+        );
+        scheduleBackgroundReconcile([500, 3000]);
+      } catch (err) {
+        setSummary(prevSummary);
+        pushToast(
+          "Faucet request failed",
+          err instanceof Error ? err.message : String(err),
+          "error"
+        );
+      }
+    })();
   };
 
   const handleSplitSend = async () => {
@@ -791,7 +1007,11 @@ export function UlyssesDashboard({
       );
       const rawAmount = Number(sendAmount) || 0;
       if (rawAmount <= 0) {
-        pushToast("Enter a valid amount", "Amount must be greater than zero.", "error");
+        pushToast(
+          "Enter a valid amount",
+          "Amount must be greater than zero.",
+          "error"
+        );
         return;
       }
 
@@ -822,7 +1042,9 @@ export function UlyssesDashboard({
         }
 
         const totalLamports = Math.round(rawAmount * 1e9);
-        const savedLamports = Math.floor((totalLamports * vault.savingsBps) / 10_000);
+        const savedLamports = Math.floor(
+          (totalLamports * vault.savingsBps) / 10_000
+        );
         const netLamports = totalLamports - savedLamports;
 
         const tx = new Transaction();
@@ -846,31 +1068,98 @@ export function UlyssesDashboard({
         }
 
         const sig = await sendTransaction(tx, connection);
-        await connection.confirmTransaction(sig, "confirmed");
 
-        const settleRes = await fetch("/api/swap", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            signature: sig,
-            owner: publicKey.toBase58(),
-            savedSolAmount: savedLamports / 1e9,
-            totalSolAmount: rawAmount,
-            targetSymbol: activeCoin.symbol,
-          }),
-        });
-        const settleData = await settleRes.json();
-        if (!settleRes.ok) {
-          throw new Error(settleData.details || settleData.error);
-        }
+        // Snapshot before optimistic update for clean rollback if settlement fails
+        const prevSolBalance = solBalance;
+        const prevSummary = summary;
+        const estSavedUsd =
+          (savedLamports / 1e9) * (solPriceUsd ?? 70);
+        const estSavedRaw = BigInt(Math.round(estSavedUsd * divisor));
+        const isSelfSend = recipientPk.equals(publicKey);
 
-        pushToast(
-          "SOL Sent & Savings Converted",
-          `Sent ${(netLamports / 1e9).toFixed(4)} SOL and saved +${formatUsd(Number(settleData.savedUsd ?? 0))} ${settleData.targetStablecoin ?? activeCoin.symbol} into your savings.`,
-          "success",
-          settleData.settlementSignature ?? sig
+        // Instant optimistic UI updates — no waiting on confirmation or backend swap
+        setSolBalance((b) =>
+          Math.max(0, b - (isSelfSend ? savedLamports / 1e9 : rawAmount))
         );
-        await refreshOnchainState();
+        setSummary((prev) =>
+          prev && prev.vault
+            ? {
+                ...prev,
+                vaultBalanceUi: prev.vaultBalanceUi + estSavedUsd,
+                vaultBalanceRaw: prev.vaultBalanceRaw + estSavedRaw,
+                vault: {
+                  ...prev.vault,
+                  totalSaved: prev.vault.totalSaved + estSavedRaw,
+                  savedTxCount: prev.vault.savedTxCount + 1,
+                },
+              }
+            : prev
+        );
+        setSendAmount("");
+        addOptimisticActivity({
+          signature: sig,
+          title: `Sent ${rawAmount.toFixed(rawAmount < 1 ? 3 : 2)} SOL & Saved`,
+          type: "SOL Send & Save",
+          date: "Just now",
+          amount: shortAddr(sig),
+          contribution: `+${formatUsd(estSavedUsd)} ${activeCoin.symbol}`,
+          status: "Converting…",
+          tone: "blue",
+        });
+        pushToast(
+          "SOL Transfer Submitted",
+          `Converting ${(savedLamports / 1e9).toFixed(4)} SOL (~${formatUsd(estSavedUsd)} ${activeCoin.symbol}) into savings in the background.`,
+          "info",
+          sig
+        );
+        setTxBusy(false);
+
+        // Background confirmation + swap settlement (non-blocking)
+        void (async () => {
+          try {
+            await connection.confirmTransaction(sig, "confirmed");
+            const settleRes = await fetch("/api/swap", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                signature: sig,
+                owner: publicKey.toBase58(),
+                savedSolAmount: savedLamports / 1e9,
+                totalSolAmount: rawAmount,
+                targetSymbol: activeCoin.symbol,
+              }),
+            });
+            const settleData = await settleRes.json();
+            if (!settleRes.ok) {
+              throw new Error(settleData.details || settleData.error);
+            }
+            const settledUsd = Number(settleData.savedUsd ?? estSavedUsd);
+            const settledSym =
+              settleData.targetStablecoin ?? activeCoin.symbol;
+            updateOptimisticActivity(sig, {
+              contribution: `+${formatUsd(settledUsd)} ${settledSym}`,
+              status: "Saved",
+              tone: "green",
+            });
+            pushToast(
+              "SOL Sent & Savings Converted",
+              `Saved +${formatUsd(settledUsd)} ${settledSym} into your savings.`,
+              "success",
+              settleData.settlementSignature ?? sig
+            );
+            scheduleBackgroundReconcile([500, 3500]);
+          } catch (err) {
+            setSolBalance(prevSolBalance);
+            setSummary(prevSummary);
+            removeOptimisticActivity(sig);
+            pushToast(
+              "SOL conversion failed",
+              err instanceof Error ? err.message : String(err),
+              "error"
+            );
+            void refreshOnchainState({ silent: true });
+          }
+        })();
         return;
       }
 
@@ -889,15 +1178,75 @@ export function UlyssesDashboard({
       }
 
       const sig = await sendTransaction(tx, connection);
-      await connection.confirmTransaction(sig, "confirmed");
+
+      // Instant optimistic UI update as soon as wallet signs
+      const prevSummary = summary;
       const saved = (rawAmount * savingsPct) / 100;
+      const savedRaw = BigInt(Math.round(saved * divisor));
+      const isSelfSend = recipientPk.equals(publicKey);
+      const netOutflow = isSelfSend ? saved : rawAmount;
+      const netOutflowRaw = isSelfSend ? savedRaw : amountUnits;
+
+      setSummary((prev) =>
+        prev && prev.vault
+          ? {
+              ...prev,
+              vaultBalanceUi: prev.vaultBalanceUi + saved,
+              vaultBalanceRaw: prev.vaultBalanceRaw + savedRaw,
+              ownerTokenBalanceUi: Math.max(
+                0,
+                prev.ownerTokenBalanceUi - netOutflow
+              ),
+              ownerTokenBalanceRaw:
+                prev.ownerTokenBalanceRaw > netOutflowRaw
+                  ? prev.ownerTokenBalanceRaw - netOutflowRaw
+                  : 0n,
+              vault: {
+                ...prev.vault,
+                totalSaved: prev.vault.totalSaved + savedRaw,
+                spentToday: prev.vault.spentToday + amountUnits,
+                savedTxCount: prev.vault.savedTxCount + 1,
+              },
+            }
+          : prev
+      );
+      setSendAmount("");
+      setSendSim(null);
+      addOptimisticActivity({
+        signature: sig,
+        title: `Send & Save (${formatUsd(rawAmount)})`,
+        type: "Savings Vault",
+        date: "Just now",
+        amount: shortAddr(sig),
+        contribution: `+${formatUsd(saved)} ${activeCoin.symbol}`,
+        status: "Confirming…",
+        tone: "blue",
+      });
       pushToast(
-        "Transfer Confirmed",
-        `Saved +${formatUsd(saved)} ${activeCoin.symbol} into your savings.`,
+        "Transfer Submitted",
+        `Saving +${formatUsd(saved)} ${activeCoin.symbol} into your savings.`,
         "success",
         sig
       );
-      await refreshOnchainState();
+      setTxBusy(false);
+
+      // Confirm & silently reconcile in background
+      void (async () => {
+        try {
+          await connection.confirmTransaction(sig, "confirmed");
+          updateOptimisticActivity(sig, { status: "Confirmed", tone: "green" });
+          scheduleBackgroundReconcile([500, 3500]);
+        } catch (err) {
+          setSummary(prevSummary);
+          removeOptimisticActivity(sig);
+          pushToast(
+            "Transfer failed to confirm",
+            err instanceof Error ? err.message : String(err),
+            "error"
+          );
+          void refreshOnchainState({ silent: true });
+        }
+      })();
     } catch (err) {
       pushToast(
         "Transfer could not complete",
@@ -919,16 +1268,38 @@ export function UlyssesDashboard({
         isPaused: nextPaused,
       });
       const sig = await sendTransaction(tx, connection);
-      await connection.confirmTransaction(sig, "confirmed");
+
+      // Instant optimistic toggle
+      const prevSummary = summary;
+      setSummary((prev) =>
+        prev && prev.vault
+          ? { ...prev, vault: { ...prev.vault, isPaused: nextPaused } }
+          : prev
+      );
       pushToast(
-        nextPaused ? "Emergency Pause Activated" : "Vault Resumed",
+        nextPaused ? "Savings Paused" : "Savings Resumed",
         nextPaused
-          ? "All vault outflows are now blocked onchain by Rust."
-          : "Normal auto-save and withdrawal rules restored.",
+          ? "Outgoing transfers and withdrawals are paused."
+          : "Auto-save and withdrawal rules are active again.",
         nextPaused ? "info" : "success",
         sig
       );
-      await refreshOnchainState();
+      setTxBusy(false);
+
+      void (async () => {
+        try {
+          await connection.confirmTransaction(sig, "confirmed");
+          scheduleBackgroundReconcile([500, 3000]);
+        } catch (err) {
+          setSummary(prevSummary);
+          pushToast(
+            "Pause update failed to confirm",
+            err instanceof Error ? err.message : String(err),
+            "error"
+          );
+          void refreshOnchainState({ silent: true });
+        }
+      })();
     } catch (err) {
       pushToast(
         "Pause update failed",
@@ -944,24 +1315,57 @@ export function UlyssesDashboard({
     if (!publicKey || !vault) return;
     setTxBusy(true);
     try {
+      const nextBps = Math.round(editRatePct * 100);
+      const nextDailyLimitRaw = BigInt(
+        Math.max(0, Math.round((Number(editDailyCap) || 0) * divisor))
+      );
       const tx = await buildUpdateRulesTx(connection, {
         owner: publicKey,
-        savingsBps: Math.round(editRatePct * 100),
-        dailyLimitBaseUnits: BigInt(
-          Math.max(0, Math.round((Number(editDailyCap) || 0) * divisor))
-        ),
+        savingsBps: nextBps,
+        dailyLimitBaseUnits: nextDailyLimitRaw,
         targetStablecoinMint: overrideMint ?? null,
       });
       const sig = await sendTransaction(tx, connection);
-      await connection.confirmTransaction(sig, "confirmed");
+
+      // Instant optimistic rule update
+      const prevSummary = summary;
+      setSummary((prev) =>
+        prev && prev.vault
+          ? {
+              ...prev,
+              vault: {
+                ...prev.vault,
+                savingsBps: nextBps,
+                dailyLimit: nextDailyLimitRaw,
+                targetStablecoinMint:
+                  overrideMint ?? prev.vault.targetStablecoinMint,
+              },
+            }
+          : prev
+      );
       setRateModalOpen(false);
       pushToast(
-        "Onchain Rules Updated",
-        `Saved ${editRatePct}% rate and ${Number(editDailyCap) > 0 ? formatUsd(Number(editDailyCap)) : "no"} daily cap on Devnet.`,
+        "Savings Rules Updated",
+        `Updated to ${editRatePct}% savings rate and ${Number(editDailyCap) > 0 ? formatUsd(Number(editDailyCap)) : "no"} daily limit.`,
         "success",
         sig
       );
-      await refreshOnchainState();
+      setTxBusy(false);
+
+      void (async () => {
+        try {
+          await connection.confirmTransaction(sig, "confirmed");
+          scheduleBackgroundReconcile([500, 3000]);
+        } catch (err) {
+          setSummary(prevSummary);
+          pushToast(
+            "Rule update failed to confirm",
+            err instanceof Error ? err.message : String(err),
+            "error"
+          );
+          void refreshOnchainState({ silent: true });
+        }
+      })();
     } catch (err) {
       pushToast(
         "Rule update failed",
@@ -974,30 +1378,58 @@ export function UlyssesDashboard({
   };
 
   const handleAddAllowlist = async () => {
-    if (!publicKey || !newAllowlistAddr.trim()) return;
+    if (!publicKey || !vault || !newAllowlistAddr.trim()) return;
     setTxBusy(true);
     try {
       const recipientPk = new PublicKey(newAllowlistAddr.trim());
+      const label = newAllowlistLabel.trim() || "Trusted Recipient";
       const tx = await buildAddAllowlistTx(
         connection,
         publicKey,
         recipientPk,
-        newAllowlistLabel.trim() || "Trusted Address"
+        label
       );
       const sig = await sendTransaction(tx, connection);
-      await connection.confirmTransaction(sig, "confirmed");
+
+      // Instant optimistic append
+      const prevAllowlist = allowlist;
+      setAllowlist((prev) => [
+        ...prev.filter((item) => !item.recipient.equals(recipientPk)),
+        {
+          address: recipientPk,
+          vault: vault.address,
+          recipient: recipientPk,
+          label,
+          isActive: true,
+        },
+      ]);
       setNewAllowlistAddr("");
       setNewAllowlistLabel("");
       pushToast(
-        "Allowlist Entry Added",
-        `${shortAddr(recipientPk.toBase58())} added to your onchain firewall.`,
+        "Recipient Saved",
+        `${label} (${shortAddr(recipientPk.toBase58())}) added to your trusted recipients.`,
         "success",
         sig
       );
-      await refreshOnchainState();
+      setTxBusy(false);
+
+      void (async () => {
+        try {
+          await connection.confirmTransaction(sig, "confirmed");
+          scheduleBackgroundReconcile([500, 3000]);
+        } catch (err) {
+          setAllowlist(prevAllowlist);
+          pushToast(
+            "Could not confirm saved recipient",
+            err instanceof Error ? err.message : String(err),
+            "error"
+          );
+          void refreshOnchainState({ silent: true });
+        }
+      })();
     } catch (err) {
       pushToast(
-        "Add allowlist failed",
+        "Add recipient failed",
         err instanceof Error ? err.message : String(err),
         "error"
       );
@@ -1016,14 +1448,34 @@ export function UlyssesDashboard({
         recipientPk
       );
       const sig = await sendTransaction(tx, connection);
-      await connection.confirmTransaction(sig, "confirmed");
+
+      // Instant optimistic removal
+      const prevAllowlist = allowlist;
+      setAllowlist((prev) =>
+        prev.filter((item) => !item.recipient.equals(recipientPk))
+      );
       pushToast(
-        "Allowlist Entry Removed",
-        `Closed PDA for ${shortAddr(recipientPk.toBase58())}.`,
+        "Recipient Removed",
+        `Removed ${shortAddr(recipientPk.toBase58())} from saved recipients.`,
         "info",
         sig
       );
-      await refreshOnchainState();
+      setTxBusy(false);
+
+      void (async () => {
+        try {
+          await connection.confirmTransaction(sig, "confirmed");
+          scheduleBackgroundReconcile([500, 3000]);
+        } catch (err) {
+          setAllowlist(prevAllowlist);
+          pushToast(
+            "Remove recipient failed to confirm",
+            err instanceof Error ? err.message : String(err),
+            "error"
+          );
+          void refreshOnchainState({ silent: true });
+        }
+      })();
     } catch (err) {
       pushToast(
         "Remove failed",
@@ -1039,26 +1491,53 @@ export function UlyssesDashboard({
     if (!publicKey || !vault) return;
     setTxBusy(true);
     try {
-      const capUnits = BigInt(
-        Math.max(1, Math.round((Number(delegateCapInput) || 1000) * divisor))
-      );
+      const capNum = Number(delegateCapInput) || 0;
+      if (capNum <= 0) return;
+      const capUnits = BigInt(Math.max(1, Math.round(capNum * divisor)));
       const tx = await buildApproveDelegateTx(connection, {
         owner: publicKey,
         stablecoinMint: vault.targetStablecoinMint,
         allowanceBaseUnits: capUnits,
       });
       const sig = await sendTransaction(tx, connection);
-      await connection.confirmTransaction(sig, "confirmed");
+
+      // Instant optimistic allowance update
+      const prevSummary = summary;
+      setSummary((prev) =>
+        prev
+          ? {
+              ...prev,
+              delegatedAllowanceUi: capNum,
+              delegatedAllowanceRaw: capUnits,
+            }
+          : prev
+      );
+      setDelegateCapInput("");
       pushToast(
-        "SPL Delegate Allowance Updated",
-        `Vault PDA approved up to ${formatUsd(Number(delegateCapInput) || 1000)} ${activeCoin.symbol}.`,
+        "Auto-Save Allowance Approved",
+        `Approved up to ${formatUsd(capNum)} ${activeCoin.symbol} for automatic savings.`,
         "success",
         sig
       );
-      await refreshOnchainState();
+      setTxBusy(false);
+
+      void (async () => {
+        try {
+          await connection.confirmTransaction(sig, "confirmed");
+          scheduleBackgroundReconcile([500, 3000]);
+        } catch (err) {
+          setSummary(prevSummary);
+          pushToast(
+            "Allowance approval failed to confirm",
+            err instanceof Error ? err.message : String(err),
+            "error"
+          );
+          void refreshOnchainState({ silent: true });
+        }
+      })();
     } catch (err) {
       pushToast(
-        "Delegation failed",
+        "Approval failed",
         err instanceof Error ? err.message : String(err),
         "error"
       );
@@ -1077,14 +1556,36 @@ export function UlyssesDashboard({
         vault.targetStablecoinMint
       );
       const sig = await sendTransaction(tx, connection);
-      await connection.confirmTransaction(sig, "confirmed");
+
+      // Instant optimistic revoke
+      const prevSummary = summary;
+      setSummary((prev) =>
+        prev
+          ? { ...prev, delegatedAllowanceUi: 0, delegatedAllowanceRaw: 0n }
+          : prev
+      );
       pushToast(
-        "SPL Delegate Revoked",
-        "Auto-sweep delegation has been revoked onchain.",
+        "Auto-Save Allowance Revoked",
+        "Automatic background savings allowance has been cleared.",
         "info",
         sig
       );
-      await refreshOnchainState();
+      setTxBusy(false);
+
+      void (async () => {
+        try {
+          await connection.confirmTransaction(sig, "confirmed");
+          scheduleBackgroundReconcile([500, 3000]);
+        } catch (err) {
+          setSummary(prevSummary);
+          pushToast(
+            "Revoke failed to confirm",
+            err instanceof Error ? err.message : String(err),
+            "error"
+          );
+          void refreshOnchainState({ silent: true });
+        }
+      })();
     } catch (err) {
       pushToast(
         "Revoke failed",
@@ -1102,9 +1603,8 @@ export function UlyssesDashboard({
     else setTxBusy(true);
     try {
       const destPk = new PublicKey(withdrawDest.trim() || publicKey.toBase58());
-      const amountUnits = BigInt(
-        Math.round((Number(withdrawAmount) || 0) * divisor)
-      );
+      const amountNum = Number(withdrawAmount) || 0;
+      const amountUnits = BigInt(Math.round(amountNum * divisor));
       const tx = await buildWithdrawTx(connection, {
         owner: publicKey,
         destinationOwner: destPk,
@@ -1117,8 +1617,8 @@ export function UlyssesDashboard({
       if (simulateOnly) {
         pushToast(
           verdict.safeToSign
-            ? "Withdrawal Simulation Passed"
-            : "Withdrawal Blocked by Firewall",
+            ? "Withdrawal Limit Check Passed"
+            : "Withdrawal Blocked by Your Limits",
           verdict.summary,
           verdict.safeToSign ? "info" : "error"
         );
@@ -1131,14 +1631,68 @@ export function UlyssesDashboard({
       }
 
       const sig = await sendTransaction(tx, connection);
-      await connection.confirmTransaction(sig, "confirmed");
+
+      // Instant optimistic withdrawal update
+      const prevSummary = summary;
+      const isSelfWithdraw = destPk.equals(publicKey);
+      setSummary((prev) =>
+        prev && prev.vault
+          ? {
+              ...prev,
+              vaultBalanceUi: Math.max(0, prev.vaultBalanceUi - amountNum),
+              vaultBalanceRaw:
+                prev.vaultBalanceRaw > amountUnits
+                  ? prev.vaultBalanceRaw - amountUnits
+                  : 0n,
+              ownerTokenBalanceUi: isSelfWithdraw
+                ? prev.ownerTokenBalanceUi + amountNum
+                : prev.ownerTokenBalanceUi,
+              ownerTokenBalanceRaw: isSelfWithdraw
+                ? prev.ownerTokenBalanceRaw + amountUnits
+                : prev.ownerTokenBalanceRaw,
+              vault: {
+                ...prev.vault,
+                spentToday: prev.vault.spentToday + amountUnits,
+              },
+            }
+          : prev
+      );
+      setWithdrawAmount("");
+      setWithdrawSim(null);
+      addOptimisticActivity({
+        signature: sig,
+        title: `Withdrawal (${formatUsd(amountNum)})`,
+        type: "Savings Vault",
+        date: "Just now",
+        amount: shortAddr(sig),
+        contribution: `-${formatUsd(amountNum)} ${activeCoin.symbol}`,
+        status: "Confirming…",
+        tone: "blue",
+      });
       pushToast(
-        "Withdrawal Confirmed",
-        `Withdrew ${formatUsd(Number(withdrawAmount) || 0)} ${activeCoin.symbol} to ${shortAddr(destPk.toBase58())}.`,
+        "Withdrawal Submitted",
+        `Moving ${formatUsd(amountNum)} ${activeCoin.symbol} to ${shortAddr(destPk.toBase58())}.`,
         "success",
         sig
       );
-      await refreshOnchainState();
+      setTxBusy(false);
+
+      void (async () => {
+        try {
+          await connection.confirmTransaction(sig, "confirmed");
+          updateOptimisticActivity(sig, { status: "Confirmed", tone: "green" });
+          scheduleBackgroundReconcile([500, 3500]);
+        } catch (err) {
+          setSummary(prevSummary);
+          removeOptimisticActivity(sig);
+          pushToast(
+            "Withdrawal failed to confirm",
+            err instanceof Error ? err.message : String(err),
+            "error"
+          );
+          void refreshOnchainState({ silent: true });
+        }
+      })();
     } catch (err) {
       pushToast(
         "Withdrawal failed",
@@ -1331,7 +1885,7 @@ export function UlyssesDashboard({
                 variant="secondary"
                 size="sm"
                 icon="refresh"
-                onClick={refreshOnchainState}
+                onClick={() => refreshOnchainState()}
                 disabled={loadingState}
               >
                 {loadingState ? "Refreshing…" : "Refresh History"}
