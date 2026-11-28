@@ -207,6 +207,37 @@ export async function POST(req: NextRequest) {
           );
         } else {
           persisted = true;
+          if (status === "swept" || status === "blocked" || status === "failed") {
+            const severity =
+              status === "swept"
+                ? "info"
+                : status === "blocked"
+                  ? "warning"
+                  : "critical";
+            const alertTitle =
+              status === "swept"
+                ? `Auto-saved ${savedAmount.toFixed(2)} ${targetStablecoin}`
+                : status === "blocked"
+                  ? "Auto-sweep skipped (vault paused)"
+                  : "Auto-sweep failed";
+            const alertMessage =
+              status === "swept"
+                ? `Detected outgoing transfer (${referenceAmount.toFixed(4)} ${outgoingToken ? targetStablecoin : "SOL"}) and swept ${savedAmount.toFixed(2)} ${targetStablecoin} into your Vault PDA.`
+                : errorMessage ?? `Auto-sweep status: ${status}`;
+            const { error: alertError } = await supabase.from("alerts").insert({
+              wallet_address: feePayer,
+              severity,
+              title: alertTitle,
+              message: alertMessage,
+              tx_signature: sweepSignature ?? signature,
+            });
+            if (alertError) {
+              console.error(
+                "[helius-webhook] Failed to persist alert:",
+                alertError.message
+              );
+            }
+          }
         }
       }
 

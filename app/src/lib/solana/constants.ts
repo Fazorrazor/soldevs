@@ -8,6 +8,16 @@ export const AUTOSAVE_PROGRAM_ID = new PublicKey(
 export const SOLANA_RPC_URL =
   process.env.NEXT_PUBLIC_SOLANA_RPC_URL ?? "https://api.devnet.solana.com";
 
+export const DEFAULT_SWEEPER_PUBKEY: PublicKey | null = (() => {
+  const raw = process.env.NEXT_PUBLIC_SWEEPER_PUBKEY?.trim();
+  if (!raw) return null;
+  try {
+    return new PublicKey(raw);
+  } catch {
+    return null;
+  }
+})();
+
 export interface StablecoinOption {
   symbol: "USDC" | "USDT" | "PYUSD";
   name: string;
