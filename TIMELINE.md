@@ -33,7 +33,7 @@ Phased execution roadmap for shipping the **SolDevs Auto-Save Stablecoin Vault &
 - [x] Verify `tsc --noEmit`, `tests/autosave_vault.ts`, and `pnpm run build` pass locally
 - [x] Add ESLint devDependency/config in `app/` (so `pnpm run lint` passes non-interactively in CI)
 - [x] Confirm Rust / Solana / Anchor toolchain builds `autosave_vault` (WSL) with `cargo fmt` + `cargo clippy` clean and fund deployer Devnet wallet (`~/.config/solana/id.json`)
-- [ ] Commit latest UI/CI updates and push to `origin/main` so GitHub `CI Gate` runs green
+- [x] Commit latest UI/CI updates and push to `origin/main` so GitHub `CI Gate` runs green
 
 **Exit Gate:** Local Next.js lint/typecheck/build passes, `anchor build` + `cargo fmt` + `clippy` succeed, and GitHub `CI Gate` is green.
 
@@ -47,7 +47,7 @@ Phased execution roadmap for shipping the **SolDevs Auto-Save Stablecoin Vault &
 - [x] Run `scripts/setup-devnet-mints.ts` to mint Devnet test stablecoins (`MockUSDC`, `MockUSDT`) and update `DEVNET_STABLECOINS` in `app/src/lib/solana/constants.ts`
 - [x] Expand `tests/autosave_vault.ts` to cover all 7 instructions + 24 edge cases (`31/31` live Devnet tests passing)
 - [x] Integrate Gemini (`GEMINI_API_KEY`) into `app/src/app/api/coach/route.ts` using live vault metrics and fallback models
-- [ ] Link Vercel project (Root Directory = `app`), add `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` to GitHub Secrets, and verify preview deployment
+- [x] Link Vercel project (Root Directory = `app`, `prj_z1aEF55WS13nkpvEptnis5fTlf9c`), configure env vars, and verify live production deployment (`https://soldevs-three.vercel.app`)
 
 **Exit Gate:** Live Devnet Program ID + IDL committed, integration tests passing, Gemini `/api/coach` responding, and Vercel preview live.
 

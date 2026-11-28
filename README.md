@@ -59,7 +59,7 @@ pnpm dev
 
 ## Demo
 
-- **Live Demo Link:** *(Add Vercel URL)*
+- **Live Demo Link:** https://soldevs-three.vercel.app
 - **Demo Video (< 3 mins):** *(Add video URL)*
 
 ---
