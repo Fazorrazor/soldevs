@@ -88,6 +88,38 @@ interface NoticeItem {
   tone: "green" | "orange" | "blue" | "accent" | "red";
   icon: string;
   unread: boolean;
+  txSignature?: string;
+}
+
+function sanitizeNoticeMessage(raw: string): string {
+  const text = (raw || "").trim();
+  if (!text) return "Something went wrong. Please try again.";
+  const lower = text.toLowerCase();
+  if (
+    lower.includes("insufficient funds") ||
+    lower.includes("insufficient lamports")
+  ) {
+    return "Not enough balance or auto-save allowance to complete this transfer.";
+  }
+  if (lower.includes("vaultpaused") || lower.includes("vault is paused")) {
+    return "Your savings account is currently paused.";
+  }
+  if (lower.includes("dailylimit")) {
+    return "This transfer exceeds your daily spending limit.";
+  }
+  if (lower.includes("user rejected")) {
+    return "Request was cancelled in your wallet.";
+  }
+  if (
+    lower.includes("simulation failed") ||
+    lower.includes("sendtransactionerror") ||
+    lower.includes("custom program error") ||
+    lower.includes("program log:") ||
+    lower.includes("compute units")
+  ) {
+    return "Transaction could not be completed. Check your balance and allowance and try again.";
+  }
+  return text.length > 180 ? `${text.slice(0, 177)}…` : text;
 }
 
 const NAV_GROUPS: { label: string; items: { name: Page; icon: string }[] }[] = [
@@ -261,20 +293,27 @@ export function UlyssesDashboard({
       tone: "success" | "error" | "info" = "success",
       tx?: string
     ) => {
+      const cleanMsg = sanitizeNoticeMessage(message);
       const id = Date.now() + Math.floor(Math.random() * 1000);
-      setToasts((prev) => [...prev, { id, title, message, tone, tx }]);
-      setNotices((prev) => [
-        {
-          id: String(id),
-          title,
-          body: message,
-          time: "Just now",
-          tone: tone === "error" ? "red" : tone === "info" ? "blue" : "green",
-          icon: tone === "error" ? "shield" : "check",
-          unread: true,
-        },
-        ...prev,
-      ]);
+      setToasts((prev) => [...prev, { id, title, message: cleanMsg, tone, tx }]);
+      setNotices((prev) => {
+        const filtered = tx
+          ? prev.filter((n) => n.txSignature !== tx)
+          : prev;
+        return [
+          {
+            id: String(id),
+            title,
+            body: cleanMsg,
+            time: "Just now",
+            tone: tone === "error" ? "red" : tone === "info" ? "blue" : "green",
+            icon: tone === "error" ? "shield" : "check",
+            unread: true,
+            txSignature: tx,
+          },
+          ...filtered,
+        ];
+      });
       window.setTimeout(
         () => setToasts((prev) => prev.filter((x) => x.id !== id)),
         5200
@@ -545,6 +584,7 @@ export function UlyssesDashboard({
           severity: string;
           title: string;
           message: string;
+          tx_signature?: string | null;
           created_at: string;
         }
 
@@ -554,12 +594,22 @@ export function UlyssesDashboard({
         if (serverAlerts.length > 0) {
           setNotices((prev) => {
             const existingIds = new Set(prev.map((n) => n.id));
+            const existingTxs = new Set(
+              prev.map((n) => n.txSignature).filter(Boolean)
+            );
             const incoming: NoticeItem[] = serverAlerts
-              .filter((a) => !existingIds.has(`db-${a.id}`))
+              .filter(
+                (a) =>
+                  !existingIds.has(`db-${a.id}`) &&
+                  (!a.tx_signature || !existingTxs.has(a.tx_signature))
+              )
               .map((a) => ({
                 id: `db-${a.id}`,
-                title: a.title,
-                body: a.message,
+                title:
+                  a.title === "Auto-sweep failed"
+                    ? "Auto-save could not complete"
+                    : a.title,
+                body: sanitizeNoticeMessage(a.message),
                 time: dateFmt.format(new Date(a.created_at)),
                 tone:
                   a.severity === "critical"
@@ -569,6 +619,7 @@ export function UlyssesDashboard({
                       : "green",
                 icon: a.severity === "critical" ? "shield" : "check",
                 unread: false,
+                txSignature: a.tx_signature ?? undefined,
               }));
             return incoming.length > 0 ? [...incoming, ...prev] : prev;
           });
