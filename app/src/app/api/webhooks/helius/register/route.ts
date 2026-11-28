@@ -37,7 +37,7 @@ async function fetchDevnetAutosaveWebhook(
   const webhooks = (await res.json()) as HeliusWebhookRecord[];
   if (!Array.isArray(webhooks)) return null;
 
-  return (
+  const matched =
     webhooks.find(
       (w) =>
         w.webhookType === "enhancedDevnet" &&
@@ -49,8 +49,22 @@ async function fetchDevnetAutosaveWebhook(
         typeof w.webhookURL === "string" &&
         w.webhookURL.includes("/api/webhooks/helius")
     ) ??
-    null
+    null;
+
+  if (!matched) return null;
+
+  // Helius's list endpoint omits `accountAddresses`; fetch the full webhook
+  // record by ID so status checks and PUT updates always preserve all addresses.
+  const detailRes = await fetch(
+    `${HELIUS_WEBHOOKS_BASE}/${encodeURIComponent(matched.webhookID)}?api-key=${encodeURIComponent(apiKey)}`,
+    { cache: "no-store" }
   );
+  if (!detailRes.ok) {
+    throw new Error(
+      `Helius webhook detail lookup failed (HTTP ${detailRes.status})`
+    );
+  }
+  return (await detailRes.json()) as HeliusWebhookRecord;
 }
 
 /**
