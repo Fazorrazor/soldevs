@@ -3,7 +3,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { metric } from "@vercel/functions";
 import {
   Connection,
-  Keypair,
   PublicKey,
   sendAndConfirmTransaction,
 } from "@solana/web3.js";
@@ -19,7 +18,12 @@ import {
   detectTokenProgramForMint,
   fetchVaultConfig,
 } from "@/lib/solana/client";
+import { fetchSolUsdPrice } from "@/lib/solana/pricing";
+import { loadOptionalSweeperKeypair } from "@/lib/solana/sweeper";
 import { getSupabaseServerClient } from "@/lib/supabase";
+
+const WSOL_MINT = "So11111111111111111111111111111111111111112";
+const MIN_NATIVE_SOL_TRIGGER = 0.001; // Ignore dust / rent-only transfers
 
 interface HeliusInstructionLike {
   programId?: string;
@@ -39,30 +43,14 @@ function invokesAutosaveProgram(tx: {
   );
 }
 
-function loadOptionalSweeperKeypair(): Keypair | null {
-  const raw = process.env.SWEEPER_PRIVATE_KEY?.trim();
-  if (!raw) return null;
-  try {
-    if (raw.startsWith("[")) {
-      return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(raw)));
-    }
-    const buf = Buffer.from(raw, "base64");
-    if (buf.length === 64) {
-      return Keypair.fromSecretKey(Uint8Array.from(buf));
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
-
 /**
  * Helius Enhanced Transaction Webhook receiver.
- * 1. Detects external outgoing transfers from a watched wallet (skipping self-program txs).
+ * 1. Detects external outgoing transfers from a watched wallet (skipping self-program
+ *    and in-app SOL swap-pool transfers to prevent double-saving).
  * 2. Reads the user's live onchain `VaultConfig` PDA to get their savings % & target stablecoin.
- * 3. If `SWEEPER_PRIVATE_KEY` is configured and matches the vault's sweeper authority,
- *    automatically executes the replay-protected `auto_sweep` instruction on Solana.
- * 4. Persists the sweep event to Supabase (`detected_sweeps`) and logs any persistence errors.
+ * 3. For native SOL / wSOL transfers, fetches live SOL/USD price via Jupiter / Coinbase
+ *    so the swept stablecoin amount matches the exact USD value of the saved percentage.
+ * 4. Executes the replay-protected `auto_sweep` instruction on Solana and logs to Supabase.
  */
 export async function POST(req: NextRequest) {
   const startedAt = performance.now();
@@ -83,6 +71,10 @@ export async function POST(req: NextRequest) {
     const events = Array.isArray(payload) ? payload : [payload];
     const connection = new Connection(SOLANA_RPC_URL, "confirmed");
     const sweeper = loadOptionalSweeperKeypair();
+    const sweeperAddr =
+      sweeper?.publicKey.toBase58() ??
+      process.env.NEXT_PUBLIC_SWEEPER_PUBKEY?.trim() ??
+      null;
     const supabase = getSupabaseServerClient();
     const results = [];
 
@@ -102,13 +94,25 @@ export async function POST(req: NextRequest) {
       // (prevents double-saving on split_send or recursive auto_sweep loops).
       if (invokesAutosaveProgram(tx)) continue;
 
+      // Skip in-app SOL Send & Save transfers routed to the Devnet conversion pool
+      if (
+        sweeperAddr &&
+        nativeTransfers.some(
+          (t: { fromUserAccount?: string; toUserAccount?: string }) =>
+            t.fromUserAccount === feePayer && t.toUserAccount === sweeperAddr
+        )
+      ) {
+        continue;
+      }
+
       const outgoingToken = tokenTransfers.find(
         (t: { fromUserAccount?: string; tokenAmount?: number }) =>
           t.fromUserAccount === feePayer && (t.tokenAmount ?? 0) > 0
       );
       const outgoingNative = nativeTransfers.find(
         (t: { fromUserAccount?: string; amount?: number }) =>
-          t.fromUserAccount === feePayer && (t.amount ?? 0) > 0
+          t.fromUserAccount === feePayer &&
+          Number(t.amount ?? 0) / 1e9 >= MIN_NATIVE_SOL_TRIGGER
       );
 
       if (!outgoingToken && !outgoingNative) continue;
@@ -126,10 +130,24 @@ export async function POST(req: NextRequest) {
         DEVNET_STABLECOINS.find((c) => c.mint === targetMint.toBase58())
           ?.symbol ?? "USDC";
 
-      const referenceAmount = outgoingToken
+      const isSolTransfer =
+        !outgoingToken || outgoingToken.mint === WSOL_MINT;
+      const rawSourceAmount = outgoingToken
         ? Number(outgoingToken.tokenAmount)
         : Number(outgoingNative.amount) / 1e9;
-      const savedAmount = (referenceAmount * savingsBps) / 10_000;
+
+      let solPriceUsd: number | null = null;
+      let priceSource: string | null = null;
+      let referenceUsdAmount = rawSourceAmount;
+
+      if (isSolTransfer) {
+        const priceInfo = await fetchSolUsdPrice();
+        solPriceUsd = priceInfo.priceUsd;
+        priceSource = priceInfo.source;
+        referenceUsdAmount = Number((rawSourceAmount * solPriceUsd).toFixed(6));
+      }
+
+      const savedAmount = (referenceUsdAmount * savingsBps) / 10_000;
 
       let status: "pending" | "swept" | "failed" | "blocked" = "pending";
       let sweepSignature: string | null = null;
@@ -137,7 +155,7 @@ export async function POST(req: NextRequest) {
 
       if (vault?.isPaused) {
         status = "blocked";
-        errorMessage = "Vault is paused by owner";
+        errorMessage = "Savings account is paused";
       } else if (
         vault &&
         sweeper &&
@@ -150,7 +168,7 @@ export async function POST(req: NextRequest) {
             targetMint
           );
           const referenceBaseUnits = BigInt(
-            Math.round(referenceAmount * 10 ** decimals)
+            Math.round(referenceUsdAmount * 10 ** decimals)
           );
           if (referenceBaseUnits > 0n) {
             const sweepTx = await buildAutoSweepTx(connection, {
@@ -169,7 +187,10 @@ export async function POST(req: NextRequest) {
           }
         } catch (err) {
           status = "failed";
-          errorMessage = err instanceof Error ? err.message : String(err);
+          const rawErr = err instanceof Error ? err.message : String(err);
+          errorMessage = rawErr.includes("insufficient funds")
+            ? `Not enough ${targetStablecoin} balance or allowance to auto-save $${savedAmount.toFixed(2)} ${targetStablecoin}.`
+            : rawErr;
         }
       }
 
@@ -186,8 +207,8 @@ export async function POST(req: NextRequest) {
               source_signature: signature,
               tx_hash_hex: txHash.toString("hex"),
               processed_tx_pda: processedTxPda.toBase58(),
-              source_asset: outgoingToken ? outgoingToken.mint : "SOL",
-              reference_amount: referenceAmount,
+              source_asset: isSolTransfer ? "SOL" : outgoingToken.mint,
+              reference_amount: rawSourceAmount,
               savings_bps: savingsBps,
               saved_amount: savedAmount,
               target_stablecoin: targetStablecoin,
@@ -216,14 +237,16 @@ export async function POST(req: NextRequest) {
                   : "critical";
             const alertTitle =
               status === "swept"
-                ? `Auto-saved ${savedAmount.toFixed(2)} ${targetStablecoin}`
+                ? `Auto-saved $${savedAmount.toFixed(2)} ${targetStablecoin}`
                 : status === "blocked"
-                  ? "Auto-sweep skipped (vault paused)"
-                  : "Auto-sweep failed";
+                  ? "Auto-save skipped (paused)"
+                  : "Auto-save could not complete";
             const alertMessage =
               status === "swept"
-                ? `Detected outgoing transfer (${referenceAmount.toFixed(4)} ${outgoingToken ? targetStablecoin : "SOL"}) and swept ${savedAmount.toFixed(2)} ${targetStablecoin} into your Vault PDA.`
-                : errorMessage ?? `Auto-sweep status: ${status}`;
+                ? isSolTransfer && solPriceUsd
+                  ? `Detected ${rawSourceAmount.toFixed(4)} SOL (~$${referenceUsdAmount.toFixed(2)} at $${solPriceUsd.toFixed(2)}/SOL) and saved $${savedAmount.toFixed(2)} ${targetStablecoin}.`
+                  : `Detected ${rawSourceAmount.toFixed(2)} ${targetStablecoin} transfer and saved $${savedAmount.toFixed(2)} ${targetStablecoin}.`
+                : errorMessage ?? `Auto-save status: ${status}`;
             const { error: alertError } = await supabase.from("alerts").insert({
               wallet_address: feePayer,
               severity,
@@ -247,9 +270,12 @@ export async function POST(req: NextRequest) {
         vaultPda: vaultPda.toBase58(),
         processedTxPda: processedTxPda.toBase58(),
         txHashHex: txHash.toString("hex"),
-        asset: outgoingToken ? outgoingToken.mint : "SOL",
+        asset: isSolTransfer ? "SOL" : outgoingToken.mint,
         targetStablecoin,
-        referenceAmount,
+        sourceAmount: rawSourceAmount,
+        solPriceUsd,
+        priceSource,
+        referenceUsdAmount,
         savingsBps,
         savedAmount,
         status,

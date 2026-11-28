@@ -5,6 +5,8 @@ import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { useWalletModal } from "@solana/wallet-adapter-react-ui";
 import {
   PublicKey,
+  SystemProgram,
+  Transaction,
   VersionedTransaction,
   TransactionMessage,
 } from "@solana/web3.js";
@@ -165,6 +167,10 @@ export function UlyssesDashboard({
   } | null>(null);
 
   // Send & Save state
+  const [sendAsset, setSendAsset] = useState<"STABLE" | "SOL">("STABLE");
+  const [solBalance, setSolBalance] = useState(0);
+  const [solPriceUsd, setSolPriceUsd] = useState<number | null>(null);
+  const [solPriceSource, setSolPriceSource] = useState<string | null>(null);
   const [sendRecipient, setSendRecipient] = useState("");
   const [sendAmount, setSendAmount] = useState("100");
   const [sendSim, setSendSim] = useState<SimVerdict | null>(null);
@@ -268,46 +274,218 @@ export function UlyssesDashboard({
     if (!publicKey) return;
     setLoadingState(true);
     try {
-      const [vSummary, entries] = await Promise.all([
-        fetchVaultSummary(connection, publicKey),
-        fetchAllowlistEntries(connection, publicKey).catch(() => []),
-      ]);
+      const [vSummary, entries, lamports, walletSigs, backendData, priceData] =
+        await Promise.all([
+          fetchVaultSummary(connection, publicKey),
+          fetchAllowlistEntries(connection, publicKey).catch(() => []),
+          connection.getBalance(publicKey).catch(() => 0),
+          connection
+            .getSignaturesForAddress(publicKey, { limit: 20 })
+            .catch(() => []),
+          fetch(
+            `/api/transactions?wallet=${encodeURIComponent(publicKey.toBase58())}`
+          )
+            .then((r) => (r.ok ? r.json() : { sweeps: [], alerts: [] }))
+            .catch(() => ({ sweeps: [], alerts: [] })),
+          fetch("/api/price")
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null),
+        ]);
+
       setSummary(vSummary);
       setAllowlist(entries);
+      setSolBalance(lamports / 1e9);
+
+      if (priceData && Number.isFinite(Number(priceData.priceUsd))) {
+        setSolPriceUsd(Number(priceData.priceUsd));
+        setSolPriceSource(String(priceData.source ?? "jupiter"));
+      }
 
       if (vSummary.vault) {
         const div = 10 ** vSummary.decimals;
         setEditRatePct(vSummary.vault.savingsBps / 100);
         setEditDailyCap(String(Number(vSummary.vault.dailyLimit) / div));
+      }
 
-        const sigs = await connection.getSignaturesForAddress(
-          vSummary.vault.address,
-          { limit: 20 }
-        );
-        const dateFmt = new Intl.DateTimeFormat(undefined, {
-          month: "short",
-          day: "numeric",
-          hour: "2-digit",
-          minute: "2-digit",
+      const vaultSigs = vSummary.vault
+        ? await connection
+            .getSignaturesForAddress(vSummary.vault.address, { limit: 20 })
+            .catch(() => [])
+        : [];
+
+      const dateFmt = new Intl.DateTimeFormat(undefined, {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+
+      const seen = new Set<string>();
+      const merged: Array<ActivityEntry & { ts: number }> = [];
+
+      interface SweepRow {
+        source_signature: string;
+        sweep_signature?: string | null;
+        source_asset: string;
+        reference_amount: number | string;
+        saved_amount: number | string;
+        target_stablecoin: string;
+        mode?: string;
+        status: string;
+        error_message?: string | null;
+        created_at: string;
+      }
+
+      const sweeps: SweepRow[] = Array.isArray(backendData?.sweeps)
+        ? backendData.sweeps
+        : [];
+
+      for (const s of sweeps) {
+        const displaySig = s.sweep_signature || s.source_signature;
+        if (!displaySig) continue;
+        seen.add(s.source_signature);
+        if (s.sweep_signature) seen.add(s.sweep_signature);
+
+        const ts = Date.parse(s.created_at) || Date.now();
+        const refAmt = Number(s.reference_amount) || 0;
+        const savedAmt = Number(s.saved_amount) || 0;
+        const isSol = s.source_asset === "SOL";
+        const isSolSwap = s.mode === "sol_swap_save";
+
+        const title = isSolSwap
+          ? `Sent ${refAmt.toFixed(refAmt < 1 ? 3 : 2)} SOL & Saved`
+          : isSol
+            ? `Wallet SOL Transfer (${refAmt.toFixed(refAmt < 1 ? 3 : 2)} SOL)`
+            : `External Transfer Auto-Save`;
+
+        const contribution =
+          s.status === "swept"
+            ? `+${formatUsd(savedAmt)} ${s.target_stablecoin}`
+            : s.status === "failed"
+              ? `Failed · needs ${s.target_stablecoin}`
+              : s.status === "blocked"
+                ? "Skipped (Paused)"
+                : "Pending";
+
+        const statusLabel =
+          s.status === "swept"
+            ? "Saved"
+            : s.status === "failed"
+              ? "Failed"
+              : s.status === "blocked"
+                ? "Paused"
+                : "Pending";
+
+        const tone: ActivityEntry["tone"] =
+          s.status === "swept"
+            ? "green"
+            : s.status === "failed"
+              ? "red"
+              : s.status === "blocked"
+                ? "orange"
+                : "blue";
+
+        merged.push({
+          ts,
+          signature: displaySig,
+          title,
+          type: isSolSwap ? "SOL Send & Save" : "Auto-Save",
+          date: dateFmt.format(new Date(ts)),
+          amount: shortAddr(displaySig),
+          contribution,
+          status: statusLabel,
+          tone,
         });
-        setOnchainActivity(
-          sigs.map((s) => ({
-            signature: s.signature,
-            title: s.err ? "Blocked / Failed Vault Tx" : "Confirmed Vault Tx",
-            type: "Onchain Program",
-            date: s.blockTime
-              ? dateFmt.format(new Date(s.blockTime * 1000))
-              : "Recent",
-            amount: shortAddr(s.signature),
-            contribution: `${(vSummary.vault!.savingsBps / 100).toFixed(1)}% rule`,
-            status: s.err ? "Blocked / Failed" : "Confirmed",
-            tone: s.err ? "red" : "green",
-          }))
-        );
+      }
+
+      const rulePctLabel = vSummary.vault
+        ? `${(vSummary.vault.savingsBps / 100).toFixed(1)}% rule`
+        : "Savings";
+
+      for (const s of vaultSigs) {
+        if (seen.has(s.signature)) continue;
+        seen.add(s.signature);
+        const ts = s.blockTime ? s.blockTime * 1000 : 0;
+        merged.push({
+          ts,
+          signature: s.signature,
+          title: s.err ? "Failed Savings Activity" : "Savings Account Activity",
+          type: "Savings Vault",
+          date: ts ? dateFmt.format(new Date(ts)) : "Recent",
+          amount: shortAddr(s.signature),
+          contribution: rulePctLabel,
+          status: s.err ? "Failed" : "Confirmed",
+          tone: s.err ? "red" : "green",
+        });
+      }
+
+      for (const s of walletSigs) {
+        if (seen.has(s.signature)) continue;
+        seen.add(s.signature);
+        const ts = s.blockTime ? s.blockTime * 1000 : 0;
+        merged.push({
+          ts,
+          signature: s.signature,
+          title: s.err ? "Failed Wallet Transfer" : "Connected Wallet Transfer",
+          type: "Wallet Activity",
+          date: ts ? dateFmt.format(new Date(ts)) : "Recent",
+          amount: shortAddr(s.signature),
+          contribution: "Wallet tx",
+          status: s.err ? "Failed" : "Confirmed",
+          tone: s.err ? "red" : "green",
+        });
+      }
+
+      merged.sort((a, b) => b.ts - a.ts);
+      setOnchainActivity(
+        merged.slice(0, 30).map((entry) => ({
+          signature: entry.signature,
+          title: entry.title,
+          type: entry.type,
+          date: entry.date,
+          amount: entry.amount,
+          contribution: entry.contribution,
+          status: entry.status,
+          tone: entry.tone,
+        }))
+      );
+
+      interface AlertRow {
+        id: string;
+        severity: string;
+        title: string;
+        message: string;
+        created_at: string;
+      }
+
+      const serverAlerts: AlertRow[] = Array.isArray(backendData?.alerts)
+        ? backendData.alerts
+        : [];
+      if (serverAlerts.length > 0) {
+        setNotices((prev) => {
+          const existingIds = new Set(prev.map((n) => n.id));
+          const incoming: NoticeItem[] = serverAlerts
+            .filter((a) => !existingIds.has(`db-${a.id}`))
+            .map((a) => ({
+              id: `db-${a.id}`,
+              title: a.title,
+              body: a.message,
+              time: dateFmt.format(new Date(a.created_at)),
+              tone:
+                a.severity === "critical"
+                  ? "red"
+                  : a.severity === "warning"
+                    ? "orange"
+                    : "green",
+              icon: a.severity === "critical" ? "shield" : "check",
+              unread: false,
+            }));
+          return incoming.length > 0 ? [...incoming, ...prev] : prev;
+        });
       }
     } catch (err) {
       pushToast(
-        "Failed to sync Devnet state",
+        "Failed to sync account state",
         err instanceof Error ? err.message : String(err),
         "error"
       );
@@ -604,9 +782,92 @@ export function UlyssesDashboard({
       const recipientPk = new PublicKey(
         sendRecipient.trim() || publicKey.toBase58()
       );
-      const amountUnits = BigInt(
-        Math.round((Number(sendAmount) || 0) * divisor)
-      );
+      const rawAmount = Number(sendAmount) || 0;
+      if (rawAmount <= 0) {
+        pushToast("Enter a valid amount", "Amount must be greater than zero.", "error");
+        return;
+      }
+
+      if (sendAsset === "SOL") {
+        if (vault.isPaused) {
+          pushToast(
+            "Savings Paused",
+            "Resume your savings account in Savings Rules before sending.",
+            "error"
+          );
+          return;
+        }
+        if (!DEFAULT_SWEEPER_PUBKEY) {
+          pushToast(
+            "SOL Conversion Unavailable",
+            "Conversion pool address is not configured.",
+            "error"
+          );
+          return;
+        }
+        if (rawAmount + 0.001 > solBalance) {
+          pushToast(
+            "Not Enough SOL",
+            `Available balance is ${solBalance.toFixed(4)} SOL (leave a little SOL for network fees).`,
+            "error"
+          );
+          return;
+        }
+
+        const totalLamports = Math.round(rawAmount * 1e9);
+        const savedLamports = Math.floor((totalLamports * vault.savingsBps) / 10_000);
+        const netLamports = totalLamports - savedLamports;
+
+        const tx = new Transaction();
+        if (netLamports > 0) {
+          tx.add(
+            SystemProgram.transfer({
+              fromPubkey: publicKey,
+              toPubkey: recipientPk,
+              lamports: netLamports,
+            })
+          );
+        }
+        if (savedLamports > 0) {
+          tx.add(
+            SystemProgram.transfer({
+              fromPubkey: publicKey,
+              toPubkey: DEFAULT_SWEEPER_PUBKEY,
+              lamports: savedLamports,
+            })
+          );
+        }
+
+        const sig = await sendTransaction(tx, connection);
+        await connection.confirmTransaction(sig, "confirmed");
+
+        const settleRes = await fetch("/api/swap", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            signature: sig,
+            owner: publicKey.toBase58(),
+            savedSolAmount: savedLamports / 1e9,
+            totalSolAmount: rawAmount,
+            targetSymbol: activeCoin.symbol,
+          }),
+        });
+        const settleData = await settleRes.json();
+        if (!settleRes.ok) {
+          throw new Error(settleData.details || settleData.error);
+        }
+
+        pushToast(
+          "SOL Sent & Savings Converted",
+          `Sent ${(netLamports / 1e9).toFixed(4)} SOL and saved +${formatUsd(Number(settleData.savedUsd ?? 0))} ${settleData.targetStablecoin ?? activeCoin.symbol} into your savings.`,
+          "success",
+          settleData.settlementSignature ?? sig
+        );
+        await refreshOnchainState();
+        return;
+      }
+
+      const amountUnits = BigInt(Math.round(rawAmount * divisor));
       const tx = await buildSplitSendTx(connection, {
         owner: publicKey,
         recipient: recipientPk,
@@ -622,17 +883,17 @@ export function UlyssesDashboard({
 
       const sig = await sendTransaction(tx, connection);
       await connection.confirmTransaction(sig, "confirmed");
-      const saved = ((Number(sendAmount) || 0) * savingsPct) / 100;
+      const saved = (rawAmount * savingsPct) / 100;
       pushToast(
-        "Split-Send Confirmed Onchain",
-        `Auto-saved +${formatUsd(saved)} ${activeCoin.symbol} into your Vault PDA.`,
+        "Transfer Confirmed",
+        `Saved +${formatUsd(saved)} ${activeCoin.symbol} into your savings.`,
         "success",
         sig
       );
       await refreshOnchainState();
     } catch (err) {
       pushToast(
-        "Split-Send rejected",
+        "Transfer could not complete",
         err instanceof Error ? err.message : String(err),
         "error"
       );
@@ -925,6 +1186,9 @@ export function UlyssesDashboard({
   const splitTotalNum = Number(sendAmount) || 0;
   const splitSavedNum = (splitTotalNum * savingsPct) / 100;
   const splitNetNum = Math.max(0, splitTotalNum - splitSavedNum);
+  const solTotalUsd = solPriceUsd ? splitTotalNum * solPriceUsd : 0;
+  const solSavedUsd = solPriceUsd ? splitSavedNum * solPriceUsd : 0;
+  const sendSymbol = sendAsset === "SOL" ? "SOL" : activeCoin.symbol;
   const showQuickstart =
     connected && Boolean(vault) && totalSavedUi === 0 && !quickstartDismissed;
 
@@ -1728,22 +1992,68 @@ export function UlyssesDashboard({
                 <Card>
                   <div className="card-head">
                     <div>
-                      <h2>Send {activeCoin.symbol}</h2>
+                      <h2>Send {sendSymbol}</h2>
                       <p>
-                        Automatically splits your transfer between recipient and
-                        savings
+                        {sendAsset === "SOL"
+                          ? `Sends SOL and converts ${savingsPct}% into ${activeCoin.symbol} savings`
+                          : "Automatically splits your transfer between recipient and savings"}
                       </p>
                     </div>
-                    <span
-                      className="tnum"
-                      style={{
-                        fontSize: 12.5,
-                        fontWeight: 600,
-                        color: "var(--text-secondary)",
-                      }}
+                    <div
+                      className="tabs"
+                      role="tablist"
+                      aria-label="Choose currency to send"
                     >
-                      Available: {formatUsd(ownerBalanceUi)}
-                    </span>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={sendAsset === "STABLE"}
+                        className={sendAsset === "STABLE" ? "active" : ""}
+                        onClick={() => {
+                          setSendAsset("STABLE");
+                          setSendSim(null);
+                          if (sendAmount === "1" || sendAmount === "0.5") {
+                            setSendAmount("100");
+                          }
+                        }}
+                      >
+                        {activeCoin.symbol}
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={sendAsset === "SOL"}
+                        className={sendAsset === "SOL" ? "active" : ""}
+                        onClick={() => {
+                          setSendAsset("SOL");
+                          setSendSim(null);
+                          if (sendAmount === "100") {
+                            setSendAmount("1");
+                          }
+                        }}
+                      >
+                        SOL
+                      </button>
+                    </div>
+                  </div>
+
+                  <div
+                    className="tnum"
+                    style={{
+                      marginTop: 12,
+                      fontSize: 12.5,
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    Available balance:{" "}
+                    <b style={{ color: "var(--text-primary)" }}>
+                      {sendAsset === "SOL"
+                        ? `${solBalance.toFixed(4)} SOL`
+                        : `${formatUsd(ownerBalanceUi)} ${activeCoin.symbol}`}
+                    </b>
+                    {sendAsset === "SOL" && solPriceUsd
+                      ? ` (~${formatUsd(solBalance * solPriceUsd)})`
+                      : ""}
                   </div>
 
                   {allowlist.length > 0 && (
@@ -1795,13 +2105,14 @@ export function UlyssesDashboard({
                   </label>
 
                   <label className="ulysses-field">
-                    Amount to send ({activeCoin.symbol})
+                    Amount to send ({sendSymbol})
                     <div className="amount-input">
-                      <span>$</span>
+                      {sendAsset === "STABLE" && <span>$</span>}
                       <input
                         name="sendAmount"
                         type="number"
                         inputMode="decimal"
+                        step={sendAsset === "SOL" ? "0.1" : "1"}
                         min="0"
                         value={sendAmount}
                         onChange={(e) => {
@@ -1809,7 +2120,7 @@ export function UlyssesDashboard({
                           setSendSim(null);
                         }}
                       />
-                      <b>{activeCoin.symbol}</b>
+                      <b>{sendSymbol}</b>
                     </div>
                   </label>
 
@@ -1837,7 +2148,11 @@ export function UlyssesDashboard({
                       disabled={txBusy || !vault}
                       onClick={handleSplitSend}
                     >
-                      {txBusy ? "Confirming…" : "Send & Save"}
+                      {txBusy
+                        ? "Confirming…"
+                        : sendAsset === "SOL"
+                          ? "Send SOL & Save"
+                          : "Send & Save"}
                     </Button>
                   </div>
                 </Card>
@@ -1871,31 +2186,52 @@ export function UlyssesDashboard({
                     <div>
                       <dt>Total from wallet</dt>
                       <dd className="tnum">
-                        {formatUsd(splitTotalNum)} {activeCoin.symbol}
+                        {sendAsset === "SOL"
+                          ? `${splitTotalNum.toFixed(4)} SOL${solPriceUsd ? ` (~${formatUsd(solTotalUsd)})` : ""}`
+                          : `${formatUsd(splitTotalNum)} ${activeCoin.symbol}`}
                       </dd>
                     </div>
                     <div>
                       <dt>Recipient receives</dt>
                       <dd className="tnum">
-                        {formatUsd(splitNetNum)} {activeCoin.symbol}
+                        {sendAsset === "SOL"
+                          ? `${splitNetNum.toFixed(4)} SOL`
+                          : `${formatUsd(splitNetNum)} ${activeCoin.symbol}`}
                       </dd>
                     </div>
                     <div>
-                      <dt>Added to savings</dt>
+                      <dt>
+                        {sendAsset === "SOL"
+                          ? `Converted & saved (${splitSavedNum.toFixed(4)} SOL)`
+                          : "Added to savings"}
+                      </dt>
                       <dd
                         className="tnum"
                         style={{ color: "var(--success)", fontWeight: 700 }}
                       >
-                        +{formatUsd(splitSavedNum)} {activeCoin.symbol}
+                        {sendAsset === "SOL"
+                          ? `+${formatUsd(solSavedUsd)} ${activeCoin.symbol}`
+                          : `+${formatUsd(splitSavedNum)} ${activeCoin.symbol}`}
                       </dd>
                     </div>
-                    <div>
-                      <dt>Daily limit used</dt>
-                      <dd className="tnum">
-                        {formatUsd(spentTodayUi)} /{" "}
-                        {dailyLimitUi > 0 ? formatUsd(dailyLimitUi) : "Unlimited"}
-                      </dd>
-                    </div>
+                    {sendAsset === "SOL" ? (
+                      <div>
+                        <dt>Live conversion rate</dt>
+                        <dd className="tnum">
+                          {solPriceUsd
+                            ? `1 SOL = ${formatUsd(solPriceUsd)}${solPriceSource?.startsWith("jupiter") ? " (Jupiter)" : ""}`
+                            : "Loading rate…"}
+                        </dd>
+                      </div>
+                    ) : (
+                      <div>
+                        <dt>Daily limit used</dt>
+                        <dd className="tnum">
+                          {formatUsd(spentTodayUi)} /{" "}
+                          {dailyLimitUi > 0 ? formatUsd(dailyLimitUi) : "Unlimited"}
+                        </dd>
+                      </div>
+                    )}
                   </dl>
 
                   <div
@@ -1972,7 +2308,7 @@ export function UlyssesDashboard({
                         <th>Transaction</th>
                         <th>Type</th>
                         <th>Timestamp</th>
-                        <th>Rule</th>
+                        <th>Savings / Details</th>
                         <th>Status</th>
                         <th>Explorer</th>
                       </tr>
