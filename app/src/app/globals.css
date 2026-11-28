@@ -711,12 +711,11 @@ body:has(.app-shell) {
   width: max-content;
   align-items: center;
   gap: 6px;
-  border-radius: 999px;
-  padding: 4px 10px;
-  background: var(--success-bg);
-  border: 1px solid var(--success-border);
+  padding: 0;
+  background: transparent;
+  border: 0;
   color: var(--success);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1.2;
   white-space: nowrap;
@@ -730,32 +729,22 @@ body:has(.app-shell) {
 }
 
 .status.accent {
-  background: var(--accent-soft);
-  border-color: var(--accent-border);
   color: var(--accent);
 }
 
 .status.orange {
-  background: var(--warning-bg);
-  border-color: var(--warning-border);
   color: var(--warning);
 }
 
 .status.blue {
-  background: var(--info-bg);
-  border-color: var(--info-border);
   color: var(--info);
 }
 
 .status.gray {
-  background: var(--bg-surface-muted);
-  border-color: var(--border-subtle);
   color: var(--text-secondary);
 }
 
 .status.red {
-  background: var(--danger-bg);
-  border-color: var(--danger-border);
   color: var(--danger);
 }
 
@@ -793,7 +782,7 @@ body:has(.app-shell) {
 
 .quickstart-steps {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 10px;
 }
 
@@ -893,27 +882,27 @@ body:has(.app-shell) {
   justify-content: space-between;
 }
 
-.metric--hero {
+.card.metric--hero {
   background: var(--bg-ink);
   border-color: var(--bg-ink);
   color: #fff;
   box-shadow: var(--shadow-sm);
 }
 
-.metric--hero .metric-top {
+.card.metric--hero .metric-top {
   color: #b4bcc0;
 }
 
-.metric--hero .iconbox {
+.card.metric--hero .iconbox {
   background: rgba(255, 255, 255, 0.1);
   color: #fff;
 }
 
-.metric--hero > strong {
+.card.metric--hero > strong {
   color: #fff;
 }
 
-.metric--hero small {
+.card.metric--hero small {
   color: #a8b1b6;
 }
 

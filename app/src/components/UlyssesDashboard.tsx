@@ -990,8 +990,8 @@ export function UlyssesDashboard({
               <i />
             </span>
             <div>
-              <b>{isPaused ? "Firewall Paused" : "Auto-Save Active"}</b>
-              <small>Solana Devnet</small>
+              <b>{isPaused ? "Savings Paused" : "Auto-Save Active"}</b>
+              <small>Monitoring wallet</small>
             </div>
           </div>
 
@@ -1040,33 +1040,53 @@ export function UlyssesDashboard({
           </div>
 
           <div className="header-actions">
-            <Status tone={isPaused ? "red" : "green"}>
-              {isPaused ? "Vault Paused" : "Solana Devnet"}
-            </Status>
-            <Button
-              variant="secondary"
-              size="sm"
-              icon="refresh"
-              onClick={refreshOnchainState}
-              disabled={loadingState}
-            >
-              {loadingState ? "Syncing…" : "Refresh"}
-            </Button>
-            {connected && publicKey ? (
-              <button
-                type="button"
-                className="wallet"
-                onClick={() => setPage("Settings")}
-                aria-label="Manage connected wallet"
-              >
-                <span className="phantom" aria-hidden="true">
-                  {(wallet?.adapter.name ?? "W").slice(0, 1)}
-                </span>
-                <b>{shortAddr(publicKey.toBase58())}</b>
-              </button>
-            ) : (
+            {(!connected || !publicKey) && (
               <Button size="sm" onClick={() => setVisible(true)}>
                 Connect Wallet
+              </Button>
+            )}
+            {page === "Overview" && (
+              <Button
+                size="sm"
+                icon="send"
+                onClick={() => setPage("Send & Save")}
+              >
+                Send &amp; Save
+              </Button>
+            )}
+            {page === "Transactions" && (
+              <Button
+                variant="secondary"
+                size="sm"
+                icon="refresh"
+                onClick={refreshOnchainState}
+                disabled={loadingState}
+              >
+                {loadingState ? "Refreshing…" : "Refresh History"}
+              </Button>
+            )}
+            {page === "Savings Rules" && (
+              <Button
+                variant={isPaused ? "primary" : "danger"}
+                size="sm"
+                icon="shield"
+                disabled={txBusy || !vault}
+                onClick={handleTogglePause}
+              >
+                {isPaused ? "Resume Savings" : "Pause Savings"}
+              </Button>
+            )}
+            {page === "Notifications" && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() =>
+                  setNotices((prev) =>
+                    prev.map((n) => ({ ...n, unread: false }))
+                  )
+                }
+              >
+                Mark all as read
               </Button>
             )}
           </div>
@@ -1076,9 +1096,8 @@ export function UlyssesDashboard({
           {isPaused && (
             <div className="paused-banner" role="alert">
               <div>
-                <b>Emergency Firewall Pause Active:</b> Your onchain Rust
-                program is blocking all <code>split_send</code>,{" "}
-                <code>auto_sweep</code>, and <code>withdraw</code> calls.
+                <b>Savings Paused:</b> All outgoing transfers and withdrawals
+                from your savings account are currently paused.
               </div>
               <Button
                 variant="danger"
@@ -1086,7 +1105,7 @@ export function UlyssesDashboard({
                 disabled={txBusy}
                 onClick={handleTogglePause}
               >
-                Resume Vault
+                Resume Savings
               </Button>
             </div>
           )}
@@ -1095,14 +1114,14 @@ export function UlyssesDashboard({
             <div className="notice" style={{ marginTop: 0, marginBottom: 18 }}>
               <Icon name="info" />
               <div style={{ flex: 1 }}>
-                <b>No Onchain Vault Initialized Yet</b>
+                <b>Savings Account Not Set Up Yet</b>
                 <p>
-                  Complete the guided setup to deploy your personal{" "}
-                  <code>VaultConfig</code> PDA on Solana Devnet.
+                  Complete the quick setup to create your savings account and
+                  choose your auto-save percentage.
                 </p>
               </div>
               <Button size="sm" onClick={onOpenOnboarding}>
-                Initialize Vault
+                Set Up Savings
               </Button>
             </div>
           )}
@@ -1110,34 +1129,6 @@ export function UlyssesDashboard({
           {/* 1. OVERVIEW */}
           {page === "Overview" && (
             <>
-              <div className="welcome">
-                <div>
-                  <div className="welcome-title-row">
-                    <h1>Vault Overview</h1>
-                    <Status tone={isPaused ? "red" : "green"}>
-                      {isPaused ? "Paused Onchain" : `${savingsPct}% Auto-Save`}
-                    </Status>
-                  </div>
-                  <p>
-                    Real-time {activeCoin.symbol} savings balance, onchain
-                    firewall guardrails, and verified Devnet activity.
-                  </p>
-                </div>
-                <div className="welcome-actions">
-                  <Button
-                    variant="secondary"
-                    icon="plus"
-                    disabled={faucetBusy || !connected}
-                    onClick={() => handleFaucet("USDC")}
-                  >
-                    {faucetBusy ? "Minting…" : "+500 Test USDC"}
-                  </Button>
-                  <Button icon="send" onClick={() => setPage("Send & Save")}>
-                    Send &amp; Auto-Save
-                  </Button>
-                </div>
-              </div>
-
               {showQuickstart && (
                 <section
                   className="quickstart"
@@ -1145,10 +1136,9 @@ export function UlyssesDashboard({
                 >
                   <div className="quickstart-head">
                     <div>
-                      <b>Quick start on Solana Devnet</b>{" "}
+                      <b>Getting started</b>{" "}
                       <span>
-                        — Test live auto-saving and onchain firewall protection
-                        in 3 steps
+                        — Your savings account is active and ready in 2 steps
                       </span>
                     </div>
                     <Button
@@ -1162,39 +1152,17 @@ export function UlyssesDashboard({
                   <div className="quickstart-steps">
                     <button
                       type="button"
-                      className={`quickstart-step ${ownerBalanceUi > 0 ? "done" : ""}`}
-                      disabled={faucetBusy || ownerBalanceUi > 0}
-                      onClick={() => handleFaucet("USDC")}
-                    >
-                      <span className="quickstart-step-badge" aria-hidden="true">
-                        {ownerBalanceUi > 0 ? <Icon name="check" size={14} /> : "1"}
-                      </span>
-                      <div>
-                        <strong>
-                          {ownerBalanceUi > 0
-                            ? "Test wallet funded"
-                            : "Mint 500 Test USDC"}
-                        </strong>
-                        <small>
-                          {ownerBalanceUi > 0
-                            ? `${formatUsd(ownerBalanceUi)} ready in wallet`
-                            : "1-click Devnet stablecoin faucet"}
-                        </small>
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
                       className="quickstart-step"
                       onClick={() => setPage("Send & Save")}
                     >
                       <span className="quickstart-step-badge" aria-hidden="true">
-                        2
+                        1
                       </span>
                       <div>
-                        <strong>Run atomic Split-Send</strong>
+                        <strong>Make your first Send &amp; Save</strong>
                         <small>
-                          Auto-routes {savingsPct}% directly into your Vault PDA
+                          Sets aside {savingsPct}% automatically into your
+                          savings
                         </small>
                       </div>
                     </button>
@@ -1208,13 +1176,14 @@ export function UlyssesDashboard({
                         {allowlist.length > 0 || delegatedUi > 0 ? (
                           <Icon name="check" size={14} />
                         ) : (
-                          "3"
+                          "2"
                         )}
                       </span>
                       <div>
-                        <strong>Configure firewall &amp; delegation</strong>
+                        <strong>Review rules &amp; limits</strong>
                         <small>
-                          Daily caps, allowlist PDAs, and instant pause
+                          Adjust your savings rate, daily limit, or saved
+                          recipients
                         </small>
                       </div>
                     </button>
@@ -1431,30 +1400,20 @@ export function UlyssesDashboard({
 
                     {chartData.isEmpty && (
                       <div className="chart-empty-overlay">
-                        <b>No onchain saves recorded yet</b>
+                        <b>No saves recorded yet</b>
                         <p>
-                          Your vault starts cleanly at $0.00. Run a Split-Send
-                          to watch real confirmed balances build here—or preview
-                          your 12-week projection.
+                          Your savings account starts at $0.00. Make a Send
+                          &amp; Save transfer to watch your balance build
+                          here—or preview your 12-week projection.
                         </p>
                         <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
-                          {ownerBalanceUi <= 0 ? (
-                            <Button
-                              size="sm"
-                              disabled={faucetBusy || !connected}
-                              onClick={() => handleFaucet("USDC")}
-                            >
-                              {faucetBusy ? "Minting…" : "Mint 500 Test USDC"}
-                            </Button>
-                          ) : (
-                            <Button
-                              size="sm"
-                              icon="send"
-                              onClick={() => setPage("Send & Save")}
-                            >
-                              Send &amp; Auto-Save
-                            </Button>
-                          )}
+                          <Button
+                            size="sm"
+                            icon="send"
+                            onClick={() => setPage("Send & Save")}
+                          >
+                            Send &amp; Save
+                          </Button>
                           <Button
                             variant="secondary"
                             size="sm"
@@ -1481,9 +1440,19 @@ export function UlyssesDashboard({
                         <h2>{goalName}</h2>
                         <p>Target savings goal</p>
                       </div>
-                      <Status tone={goalPct >= 100 ? "green" : "accent"}>
+                      <span
+                        className="tnum"
+                        style={{
+                          fontSize: 13,
+                          fontWeight: 600,
+                          color:
+                            goalPct >= 100
+                              ? "var(--success)"
+                              : "var(--text-secondary)",
+                        }}
+                      >
                         {goalPct}%
-                      </Status>
+                      </span>
                     </div>
                     <div className="goal-ring">
                       <svg
@@ -1531,9 +1500,8 @@ export function UlyssesDashboard({
                     <div className="card-head">
                       <div>
                         <h2>Flexible Vault</h2>
-                        <p>Available under firewall rules</p>
+                        <p>Available under your daily limit</p>
                       </div>
-                      <Status tone="green">Open</Status>
                     </div>
                     <div style={{ textAlign: "center", padding: "32px 0" }}>
                       <small style={{ color: "var(--text-muted)" }}>
@@ -1661,10 +1629,15 @@ export function UlyssesDashboard({
               <Card className="balance-hero">
                 <div>
                   <span className="hero-label">
-                    Total vault balance{" "}
-                    <Status tone={isPaused ? "red" : "green"}>
+                    Total vault balance ·{" "}
+                    <span
+                      style={{
+                        color: isPaused ? "#f29d93" : "#7dd9a8",
+                        fontWeight: 600,
+                      }}
+                    >
                       {isPaused ? "Paused" : "Active"}
-                    </Status>
+                    </span>
                   </span>
                   <strong>
                     {formatUsd(vaultBalanceUi)} <em>{activeCoin.symbol}</em>
@@ -1749,19 +1722,6 @@ export function UlyssesDashboard({
           {/* 3. SEND & SAVE */}
           {page === "Send & Save" && (
             <>
-              <div className="page-intro">
-                <div>
-                  <h1>Send &amp; Save</h1>
-                  <p>
-                    Send {activeCoin.symbol} to anyone and automatically set
-                    aside {savingsPct}% into your savings.
-                  </p>
-                </div>
-                <Status tone={isPaused ? "red" : "green"}>
-                  {isPaused ? "Savings Paused" : `${savingsPct}% Auto-Save`}
-                </Status>
-              </div>
-
               <div className="send-layout">
                 <Card>
                   <div className="card-head">
@@ -1772,9 +1732,16 @@ export function UlyssesDashboard({
                         savings
                       </p>
                     </div>
-                    <Status tone="blue">
+                    <span
+                      className="tnum"
+                      style={{
+                        fontSize: 12.5,
+                        fontWeight: 600,
+                        color: "var(--text-secondary)",
+                      }}
+                    >
                       Available: {formatUsd(ownerBalanceUi)}
-                    </Status>
+                    </span>
                   </div>
 
                   {allowlist.length > 0 && (
@@ -1879,7 +1846,6 @@ export function UlyssesDashboard({
                       <h2>Transfer Summary</h2>
                       <p>Live breakdown of this payment</p>
                     </div>
-                    <Status tone="green">{savingsPct}% saved</Status>
                   </div>
 
                   <div className="split-bar" aria-hidden="true">
@@ -1957,21 +1923,6 @@ export function UlyssesDashboard({
           {/* 4. TRANSACTIONS */}
           {page === "Transactions" && (
             <>
-              <div className="page-intro">
-                <div>
-                  <h1>Transactions</h1>
-                  <p>Live confirmed history for your savings account.</p>
-                </div>
-                <Button
-                  variant="secondary"
-                  icon="refresh"
-                  onClick={refreshOnchainState}
-                  disabled={loadingState}
-                >
-                  {loadingState ? "Refreshing…" : "Refresh History"}
-                </Button>
-              </div>
-
               <Card className="table-card">
                 <div className="table-tools">
                   <label className="search">
@@ -2085,24 +2036,6 @@ export function UlyssesDashboard({
           {/* 5. SAVINGS RULES & FIREWALL */}
           {page === "Savings Rules" && (
             <>
-              <div className="page-intro">
-                <div>
-                  <h1>Savings Rules &amp; Limits</h1>
-                  <p>
-                    Manage your savings percentage, daily spending cap, and
-                    trusted recipients.
-                  </p>
-                </div>
-                <Button
-                  variant={isPaused ? "primary" : "danger"}
-                  icon="shield"
-                  disabled={txBusy || !vault}
-                  onClick={handleTogglePause}
-                >
-                  {isPaused ? "Resume Savings" : "Pause Savings"}
-                </Button>
-              </div>
-
               <Card className="rule-summary">
                 <div>
                   <span>Active savings rule</span>
@@ -2134,7 +2067,6 @@ export function UlyssesDashboard({
                       <h2>Savings Currency</h2>
                       <p>Choose which stablecoin your savings are held in</p>
                     </div>
-                    <Status tone="green">{activeCoin.symbol}</Status>
                   </div>
                   <div className="chips" style={{ marginTop: 18 }}>
                     {DEVNET_STABLECOINS.map((coin) => (
@@ -2160,9 +2092,19 @@ export function UlyssesDashboard({
                       <h2>Auto-Save Allowance</h2>
                       <p>Maximum amount that can be auto-saved automatically</p>
                     </div>
-                    <Status tone={delegatedUi > 0 ? "green" : "gray"}>
+                    <span
+                      className="tnum"
+                      style={{
+                        fontSize: 12.5,
+                        fontWeight: 600,
+                        color:
+                          delegatedUi > 0
+                            ? "var(--success)"
+                            : "var(--text-secondary)",
+                      }}
+                    >
                       {formatUsd(delegatedUi)} remaining
-                    </Status>
+                    </span>
                   </div>
                   <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
                     <input
@@ -2198,7 +2140,16 @@ export function UlyssesDashboard({
                     <h2>Saved Recipients</h2>
                     <p>Trusted wallet addresses for quick transfers</p>
                   </div>
-                  <Status tone="blue">{allowlist.length} saved</Status>
+                  <span
+                    className="tnum"
+                    style={{
+                      fontSize: 12.5,
+                      fontWeight: 600,
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    {allowlist.length} saved
+                  </span>
                 </div>
 
                 <div
@@ -2272,26 +2223,22 @@ export function UlyssesDashboard({
           {/* 6. WITHDRAWALS */}
           {page === "Withdrawals" && (
             <>
-              <div className="page-intro">
-                <div>
-                  <h1>Withdrawals</h1>
-                  <p>
-                    Move saved {activeCoin.symbol} back to your wallet anytime
-                    within your daily limit.
-                  </p>
-                </div>
-              </div>
-
               <div className="two-col">
                 <Card>
                   <span className="big-icon" aria-hidden="true">
                     <Icon name="vault" size={20} />
                   </span>
-                  <Status tone={isPaused ? "red" : "green"}>
+                  <p
+                    style={{
+                      fontSize: 12.5,
+                      fontWeight: 600,
+                      color: isPaused ? "var(--danger)" : "var(--success)",
+                    }}
+                  >
                     {isPaused
                       ? "Paused · Withdrawals Blocked"
                       : `${mode} Savings · Available`}
-                  </Status>
+                  </p>
                   <h2
                     className="tnum"
                     style={{ fontSize: "1.6rem", marginTop: 14 }}
@@ -2397,17 +2344,6 @@ export function UlyssesDashboard({
           {/* 7. AI MONEY COACH */}
           {page === "AI Coach" && (
             <>
-              <div className="page-intro">
-                <div>
-                  <h1>AI Money Coach</h1>
-                  <p>
-                    Reads your live Solana Devnet vault metrics and gives clear
-                    guidance—never signs transactions without your approval.
-                  </p>
-                </div>
-                <Status tone="accent">Gemini Live Sync</Status>
-              </div>
-
               <div className="coach-layout">
                 <Card>
                   <div className="card-head">
@@ -2511,27 +2447,6 @@ export function UlyssesDashboard({
           {/* 8. NOTIFICATIONS */}
           {page === "Notifications" && (
             <>
-              <div className="page-intro">
-                <div>
-                  <h1>Notifications</h1>
-                  <p>
-                    Live updates from your Solana Devnet transactions and
-                    firewall.
-                  </p>
-                </div>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() =>
-                    setNotices((prev) =>
-                      prev.map((n) => ({ ...n, unread: false }))
-                    )
-                  }
-                >
-                  Mark all as read
-                </Button>
-              </div>
-
               <Card className="notice-list">
                 {notices.map((n) => (
                   <div
@@ -2558,16 +2473,6 @@ export function UlyssesDashboard({
           {/* 9. SETTINGS */}
           {page === "Settings" && (
             <>
-              <div className="page-intro">
-                <div>
-                  <h1>Settings</h1>
-                  <p>
-                    Manage wallet connection, mode preview, and raw Devnet
-                    state.
-                  </p>
-                </div>
-              </div>
-
               <div className="settings-layout">
                 <aside className="settings-nav" aria-label="Settings sections">
                   {(
@@ -2742,7 +2647,6 @@ export function UlyssesDashboard({
                             Switch display mode or mint Devnet test stablecoins
                           </p>
                         </div>
-                        <Status tone="orange">Devnet</Status>
                       </div>
                       <div className="mode-grid" style={{ marginTop: 18 }}>
                         <button
