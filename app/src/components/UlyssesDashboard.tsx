@@ -605,43 +605,6 @@ export function UlyssesDashboard({
     }
   };
 
-  const handleSimulateSplitSend = async () => {
-    if (!publicKey || !vault) return;
-    setSimBusy(true);
-    setSendSim(null);
-    try {
-      const recipientPk = new PublicKey(
-        sendRecipient.trim() || publicKey.toBase58()
-      );
-      const amountUnits = BigInt(
-        Math.round((Number(sendAmount) || 0) * divisor)
-      );
-      const tx = await buildSplitSendTx(connection, {
-        owner: publicKey,
-        recipient: recipientPk,
-        stablecoinMint: vault.targetStablecoinMint,
-        totalAmountBaseUnits: amountUnits,
-      });
-      const verdict = await simulateBuiltTx(tx);
-      setSendSim(verdict);
-      pushToast(
-        verdict.safeToSign
-          ? "Pre-Sign Simulation Passed"
-          : "Blocked by Pre-Sign Firewall",
-        verdict.summary,
-        verdict.safeToSign ? "info" : "error"
-      );
-    } catch (err) {
-      pushToast(
-        "Simulation failed",
-        err instanceof Error ? err.message : String(err),
-        "error"
-      );
-    } finally {
-      setSimBusy(false);
-    }
-  };
-
   const handleSplitSend = async () => {
     if (!publicKey || !vault) return;
     setTxBusy(true);
@@ -2023,14 +1986,6 @@ export function UlyssesDashboard({
                   )}
 
                   <div style={{ display: "flex", gap: 10 }}>
-                    <Button
-                      variant="secondary"
-                      icon="shield"
-                      disabled={simBusy || !vault}
-                      onClick={handleSimulateSplitSend}
-                    >
-                      {simBusy ? "Simulating…" : "Pre-Sign Simulate"}
-                    </Button>
                     <Button
                       icon="send"
                       disabled={txBusy || !vault}
