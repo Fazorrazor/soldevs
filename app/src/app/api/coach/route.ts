@@ -79,22 +79,36 @@ export async function POST(req: NextRequest) {
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (apiKey) {
       const client = new GoogleGenAI({ apiKey });
-      const interaction = await client.interactions.create({
-        model: "gemini-4-hydrogen",
-        system_instruction: COACH_SYSTEM_INSTRUCTION,
-        input: `User Vault Context:\n${contextBlock}\n\nUser Question:\n${question}`,
-        ...(previousInteractionId
-          ? { previous_interaction_id: previousInteractionId }
-          : {}),
-      });
+      const models = [
+        "gemini-4-hydrogen",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+      ] as const;
 
-      return NextResponse.json({
-        reply: interaction.output_text ?? "No response generated.",
-        interactionId: interaction.id,
-        provider: "gemini-4-hydrogen",
-        onchainSynced,
-        requiresUserApproval: true,
-      });
+      let lastErr: unknown = null;
+      for (const model of models) {
+        try {
+          const interaction = await client.interactions.create({
+            model,
+            system_instruction: COACH_SYSTEM_INSTRUCTION,
+            input: `User Vault Context:\n${contextBlock}\n\nUser Question:\n${question}`,
+            ...(previousInteractionId
+              ? { previous_interaction_id: previousInteractionId }
+              : {}),
+          });
+
+          return NextResponse.json({
+            reply: interaction.output_text ?? "No response generated.",
+            interactionId: interaction.id,
+            provider: model,
+            onchainSynced,
+            requiresUserApproval: true,
+          });
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      console.warn("All Gemini models temporarily unavailable:", lastErr);
     }
 
     const fallbackReply = `You are currently saving ${savingsPercent}% of each transaction into ${targetStablecoin} (vault balance: $${vaultBalanceUi.toFixed(2)}, lifetime saved: $${totalSaved.toFixed(2)} across ${savedTxCount} transactions). Your firewall is ${isPaused ? "PAUSED" : "ACTIVE"} with a daily cap of ${dailyLimitUi > 0 ? `$${dailyLimitUi.toFixed(2)}` : "no limit"}. Add GEMINI_API_KEY in app/.env.local to unlock live AI coaching responses.`;
