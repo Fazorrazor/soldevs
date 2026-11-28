@@ -52,11 +52,7 @@ pub struct AutoSweep<'info> {
     pub system_program: Program<'info, System>,
 }
 
-pub fn handler(
-    ctx: Context<AutoSweep>,
-    reference_tx_amount: u64,
-    tx_hash: [u8; 32],
-) -> Result<()> {
+pub fn handler(ctx: Context<AutoSweep>, reference_tx_amount: u64, tx_hash: [u8; 32]) -> Result<()> {
     require!(reference_tx_amount > 0, VaultError::ZeroAmount);
 
     let vault = &mut ctx.accounts.vault;
@@ -86,11 +82,7 @@ pub fn handler(
     };
 
     token_interface::transfer_checked(
-        CpiContext::new_with_signer(
-            ctx.accounts.token_program.key(),
-            cpi_accounts,
-            signer_seeds,
-        ),
+        CpiContext::new_with_signer(ctx.accounts.token_program.key(), cpi_accounts, signer_seeds),
         saved_amount,
         ctx.accounts.stablecoin_mint.decimals,
     )?;

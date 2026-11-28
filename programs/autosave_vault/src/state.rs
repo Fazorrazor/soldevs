@@ -1,5 +1,5 @@
-use anchor_lang::prelude::*;
 use crate::errors::VaultError;
+use anchor_lang::prelude::*;
 
 pub const MAX_SAVINGS_BPS: u16 = 5_000; // 50% max auto-save
 pub const BPS_DENOMINATOR: u128 = 10_000;
@@ -42,7 +42,10 @@ impl VaultConfig {
                 .spent_today
                 .checked_add(amount)
                 .ok_or(VaultError::MathOverflow)?;
-            require!(next_spent <= self.daily_limit, VaultError::DailyLimitExceeded);
+            require!(
+                next_spent <= self.daily_limit,
+                VaultError::DailyLimitExceeded
+            );
             self.spent_today = next_spent;
         }
         Ok(())

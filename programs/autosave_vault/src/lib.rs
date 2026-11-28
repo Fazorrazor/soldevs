@@ -56,10 +56,7 @@ pub mod autosave_vault {
         instructions::allowlist::add_handler(ctx, recipient, label)
     }
 
-    pub fn remove_allowlist(
-        ctx: Context<RemoveAllowlist>,
-        recipient: Pubkey,
-    ) -> Result<()> {
+    pub fn remove_allowlist(ctx: Context<RemoveAllowlist>, recipient: Pubkey) -> Result<()> {
         instructions::allowlist::remove_handler(ctx, recipient)
     }
 

@@ -28,7 +28,10 @@ pub fn handler(
     let vault = &mut ctx.accounts.vault;
 
     if let Some(bps) = savings_bps {
-        require!(bps >= 1 && bps <= MAX_SAVINGS_BPS, VaultError::InvalidSavingsBps);
+        require!(
+            (1..=MAX_SAVINGS_BPS).contains(&bps),
+            VaultError::InvalidSavingsBps
+        );
         vault.savings_bps = bps;
     }
     if let Some(limit) = daily_limit {

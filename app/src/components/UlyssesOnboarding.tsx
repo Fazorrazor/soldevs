@@ -1,0 +1,864 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useConnection, useWallet } from "@solana/wallet-adapter-react";
+import { useWalletModal } from "@solana/wallet-adapter-react-ui";
+import { LAMPORTS_PER_SOL, PublicKey } from "@solana/web3.js";
+import {
+  AUTOSAVE_PROGRAM_ID,
+  DEVNET_STABLECOINS,
+  deriveVaultPda,
+  type StablecoinOption,
+} from "@/lib/solana/constants";
+import {
+  buildApproveDelegateTx,
+  buildInitializeVaultTx,
+  fetchVaultSummary,
+} from "@/lib/solana/client";
+import {
+  BrandMark,
+  Button,
+  Icon,
+  Status,
+  explorerAddrUrl,
+  explorerTxUrl,
+  shortAddr,
+} from "./UlyssesIcons";
+
+export type SavingsMode = "Target" | "Flexible";
+
+export interface OnboardingResult {
+  mode: SavingsMode;
+  goalName: string;
+  targetAmount: number;
+  initSignature?: string;
+}
+
+interface ToastItem {
+  id: number;
+  title: string;
+  message: string;
+  tone: "success" | "error" | "info";
+}
+
+const STAGES = [
+  "Welcome",
+  "Connect Wallet",
+  "Savings Setup",
+  "Firewall & Mode",
+  "Create Vault",
+  "Activate Auto-Save",
+];
+
+export function UlyssesOnboarding({
+  onComplete,
+}: {
+  onComplete: (result: OnboardingResult) => void;
+}) {
+  const { connection } = useConnection();
+  const { publicKey, connected, sendTransaction, disconnect, wallet } =
+    useWallet();
+  const { setVisible } = useWalletModal();
+
+  const [step, setStep] = useState<number>(0);
+  const [solBalance, setSolBalance] = useState<number>(0);
+  const [hasExistingVault, setHasExistingVault] = useState<boolean>(false);
+
+  // Rule configuration state
+  const [ratePercent, setRatePercent] = useState<number>(5);
+  const [selectedCoin, setSelectedCoin] = useState<StablecoinOption>(
+    DEVNET_STABLECOINS[0]
+  );
+  const [dailyCap, setDailyCap] = useState<string>("500");
+  const [mode, setMode] = useState<SavingsMode>("Target");
+  const [goalName, setGoalName] = useState<string>("Emergency fund");
+  const [targetAmount, setTargetAmount] = useState<string>("5000");
+
+  // Execution state
+  const [busy, setBusy] = useState<boolean>(false);
+  const [faucetBusy, setFaucetBusy] = useState<boolean>(false);
+  const [initSignature, setInitSignature] = useState<string | null>(null);
+  const [delegateSignature, setDelegateSignature] = useState<string | null>(
+    null
+  );
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  const pushToast = (
+    title: string,
+    message: string,
+    tone: ToastItem["tone"] = "success"
+  ) => {
+    const id = Date.now() + Math.floor(Math.random() * 1000);
+    setToasts((prev) => [...prev, { id, title, message, tone }]);
+    window.setTimeout(
+      () => setToasts((prev) => prev.filter((t) => t.id !== id)),
+      5000
+    );
+  };
+
+  useEffect(() => {
+    let active = true;
+    async function loadWalletInfo() {
+      if (!publicKey) {
+        setSolBalance(0);
+        setHasExistingVault(false);
+        return;
+      }
+      try {
+        const [lamports, summary] = await Promise.all([
+          connection.getBalance(publicKey),
+          fetchVaultSummary(connection, publicKey),
+        ]);
+        if (!active) return;
+        setSolBalance(lamports / LAMPORTS_PER_SOL);
+        setHasExistingVault(Boolean(summary.vault));
+      } catch {
+        // Ignore transient RPC read errors
+      }
+    }
+    loadWalletInfo();
+    return () => {
+      active = false;
+    };
+  }, [connection, publicKey]);
+
+  const vaultPda = publicKey ? deriveVaultPda(publicKey)[0].toBase58() : null;
+  const progress = Math.max(8, Math.round((step / 5) * 100));
+
+  const requestFaucet = async (symbol: "USDC" | "USDT") => {
+    if (!publicKey) return;
+    setFaucetBusy(true);
+    try {
+      const res = await fetch("/api/faucet", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          walletAddress: publicKey.toBase58(),
+          symbol,
+          amount: 500,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.details || data.error);
+      pushToast(
+        `Minted 500 Devnet ${symbol}`,
+        `Tx ${shortAddr(data.signature)} confirmed on Solana Devnet.`
+      );
+    } catch (err) {
+      pushToast(
+        "Faucet request failed",
+        err instanceof Error ? err.message : String(err),
+        "error"
+      );
+    } finally {
+      setFaucetBusy(false);
+    }
+  };
+
+  const handleInitializeVault = async () => {
+    if (!publicKey) {
+      setVisible(true);
+      return;
+    }
+    setBusy(true);
+    try {
+      const mint = new PublicKey(selectedCoin.mint);
+      const dailyLimitUnits = BigInt(
+        Math.max(0, Math.round((Number(dailyCap) || 0) * 10 ** selectedCoin.decimals))
+      );
+      const tx = await buildInitializeVaultTx(connection, {
+        owner: publicKey,
+        targetStablecoinMint: mint,
+        savingsBps: Math.round(ratePercent * 100),
+        dailyLimitBaseUnits: dailyLimitUnits,
+        cooldownSeconds: 0,
+        sweeperAuthority: publicKey,
+      });
+
+      const sig = await sendTransaction(tx, connection);
+      await connection.confirmTransaction(sig, "confirmed");
+      setInitSignature(sig);
+      setHasExistingVault(true);
+      pushToast(
+        "Vault deployed on Solana Devnet",
+        `Vault PDA created (${shortAddr(sig)}).`
+      );
+
+      // Persist optional Target goal to Supabase if configured
+      if (mode === "Target" && Number(targetAmount) > 0) {
+        fetch("/api/goals", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            walletAddress: publicKey.toBase58(),
+            title: goalName || "Savings goal",
+            targetAmountUsd: Number(targetAmount),
+            targetStablecoin: selectedCoin.symbol,
+          }),
+        }).catch(() => {});
+      }
+
+      setStep(5);
+    } catch (err) {
+      pushToast(
+        "Vault creation failed",
+        err instanceof Error ? err.message : String(err),
+        "error"
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleApproveDelegation = async () => {
+    if (!publicKey) return;
+    setBusy(true);
+    try {
+      const mint = new PublicKey(selectedCoin.mint);
+      const tx = await buildApproveDelegateTx(connection, {
+        owner: publicKey,
+        stablecoinMint: mint,
+        allowanceBaseUnits: BigInt(1_000 * 10 ** selectedCoin.decimals),
+      });
+      const sig = await sendTransaction(tx, connection);
+      await connection.confirmTransaction(sig, "confirmed");
+      setDelegateSignature(sig);
+      pushToast(
+        "Auto-save delegation active",
+        `Capped 1,000 ${selectedCoin.symbol} delegate allowance approved.`
+      );
+    } catch (err) {
+      pushToast(
+        "Delegation failed",
+        err instanceof Error ? err.message : String(err),
+        "error"
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const finishSetup = () => {
+    onComplete({
+      mode,
+      goalName,
+      targetAmount: Number(targetAmount) || 5000,
+      initSignature: initSignature ?? undefined,
+    });
+  };
+
+  return (
+    <div className="onboarding">
+      <header className="ob-top">
+        <div className="ob-brand">
+          <BrandMark />
+          <b>ULYSSES</b>
+        </div>
+        <div className="ob-top-actions">
+          <Status tone="green">Solana Devnet</Status>
+          {connected && publicKey ? (
+            <Button variant="secondary" onClick={() => finishSetup()}>
+              Open Dashboard ({shortAddr(publicKey.toBase58())})
+            </Button>
+          ) : (
+            <Button variant="secondary" onClick={() => setVisible(true)}>
+              Connect Wallet
+            </Button>
+          )}
+        </div>
+      </header>
+
+      {step > 0 && (
+        <div className="ob-progress">
+          <div className="ob-progress-meta">
+            <span>Step {step} of 5</span>
+            <b>{STAGES[step]}</b>
+            <span>{progress}% complete</span>
+          </div>
+          <div>
+            <i style={{ width: `${progress}%` }} />
+          </div>
+        </div>
+      )}
+
+      <main className={step === 0 ? "ob-welcome-main" : "ob-main"}>
+        {step === 0 && (
+          <section className="ob-welcome">
+            <div className="ob-welcome-copy">
+              <span className="ob-kicker">
+                <i /> Behavioural auto-savings on Solana Devnet
+              </span>
+              <h1>
+                Build a better
+                <br />
+                savings habit.
+              </h1>
+              <p>
+                Ulysses automatically sets aside your chosen percentage from
+                every wallet transaction into your preferred stablecoin (USDC,
+                USDT, or PYUSD), protected by an onchain Rust firewall.
+              </p>
+              <div className="ob-welcome-actions">
+                <Button icon="forward" onClick={() => setStep(1)}>
+                  Get started
+                </Button>
+                <Button
+                  variant="secondary"
+                  icon="wallet"
+                  onClick={() => {
+                    if (connected) {
+                      finishSetup();
+                    } else {
+                      setVisible(true);
+                    }
+                  }}
+                >
+                  {connected ? "Go to Dashboard" : "Connect Phantom / Solflare"}
+                </Button>
+              </div>
+              <p style={{ marginTop: 22, fontSize: 11 }}>
+                Live Devnet Program:{" "}
+                <a
+                  href={explorerAddrUrl(AUTOSAVE_PROGRAM_ID.toBase58())}
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{ textDecoration: "underline", color: "#33383a" }}
+                >
+                  {shortAddr(AUTOSAVE_PROGRAM_ID.toBase58())}
+                </a>
+              </p>
+            </div>
+
+            <div className="ob-welcome-visual">
+              <div className="ob-orbit">
+                <span>
+                  <Icon name="spark" size={26} />
+                </span>
+              </div>
+              <div className="ob-float-card balance">
+                <small>Protected stablecoin vault</small>
+                <strong>
+                  $3,420.80 <em>USDC</em>
+                </strong>
+                <Status tone="green">Onchain Rust PDA</Status>
+              </div>
+              <div className="ob-float-card rate">
+                <small>Auto-save per tx</small>
+                <strong>{ratePercent}%</strong>
+                <div>
+                  <i style={{ width: `${Math.min(100, ratePercent * 4)}%` }} />
+                </div>
+              </div>
+              <div className="ob-float-card approval">
+                <span>
+                  <Icon name="shield" />
+                </span>
+                <div>
+                  <b style={{ fontSize: 11, display: "block" }}>
+                    Onchain Firewall Active
+                  </b>
+                  <small>Daily caps + instant pause</small>
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {step === 1 && (
+          <section className="ob-shell">
+            <div className="ob-heading">
+              <h1>Connect your Solana wallet</h1>
+              <p>
+                Connect Phantom, Solflare, or Backpack on Solana Devnet. Your
+                keys always stay in your wallet.
+              </p>
+            </div>
+            <div className="ob-card">
+              {!connected || !publicKey ? (
+                <div style={{ textAlign: "center", padding: "20px 0" }}>
+                  <span
+                    className="big-icon"
+                    style={{ margin: "0 auto 14px" }}
+                  >
+                    <Icon name="wallet" size={24} />
+                  </span>
+                  <h2 style={{ marginBottom: 8 }}>Ready to connect</h2>
+                  <p style={{ marginBottom: 20 }}>
+                    Make sure your browser wallet is switched to{" "}
+                    <b>Solana Devnet</b>.
+                  </p>
+                  <Button icon="wallet" onClick={() => setVisible(true)}>
+                    Select Solana Wallet
+                  </Button>
+                </div>
+              ) : (
+                <>
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      paddingBottom: 16,
+                      borderBottom: "1px solid #ececea",
+                    }}
+                  >
+                    <div>
+                      <small style={{ color: "#85898a", fontSize: 11 }}>
+                        Connected with {wallet?.adapter.name ?? "Solana Wallet"}
+                      </small>
+                      <div style={{ fontWeight: 700, fontSize: 15, marginTop: 2 }}>
+                        {shortAddr(publicKey.toBase58())}
+                      </div>
+                    </div>
+                    <Status tone="green">Connected · Devnet</Status>
+                  </div>
+
+                  <dl className="info-list">
+                    <div>
+                      <dt>Devnet SOL balance</dt>
+                      <dd>{solBalance.toFixed(4)} SOL</dd>
+                    </div>
+                    <div>
+                      <dt>Derived Vault PDA</dt>
+                      <dd>{shortAddr(vaultPda)}</dd>
+                    </div>
+                    <div>
+                      <dt>Existing onchain vault</dt>
+                      <dd>
+                        {hasExistingVault ? (
+                          <Status tone="green">Already initialized</Status>
+                        ) : (
+                          <Status tone="orange">Not created yet</Status>
+                        )}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  <div className="notice" style={{ alignItems: "center" }}>
+                    <Icon name="spark" />
+                    <div style={{ flex: 1 }}>
+                      <b>Need Devnet test stablecoins for demos?</b>
+                      <p>
+                        Mint 500 free test MockUSDC or MockUSDT straight to your
+                        connected wallet.
+                      </p>
+                    </div>
+                    <div style={{ display: "flex", gap: 6 }}>
+                      <Button
+                        variant="secondary"
+                        disabled={faucetBusy}
+                        onClick={() => requestFaucet("USDC")}
+                      >
+                        +500 USDC
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        disabled={faucetBusy}
+                        onClick={() => requestFaucet("USDT")}
+                      >
+                        +500 USDT
+                      </Button>
+                    </div>
+                  </div>
+                </>
+              )}
+
+              <div className="ob-actions">
+                <Button variant="secondary" icon="back" onClick={() => setStep(0)}>
+                  Back
+                </Button>
+                {connected && (
+                  <Button variant="secondary" onClick={() => disconnect()}>
+                    Disconnect
+                  </Button>
+                )}
+                {connected && hasExistingVault ? (
+                  <Button icon="forward" onClick={finishSetup}>
+                    Open Existing Vault Dashboard
+                  </Button>
+                ) : (
+                  <Button
+                    icon="forward"
+                    disabled={!connected}
+                    onClick={() => setStep(2)}
+                  >
+                    Continue
+                  </Button>
+                )}
+              </div>
+            </div>
+          </section>
+        )}
+
+        {step === 2 && (
+          <section className="ob-shell wide">
+            <div className="ob-heading">
+              <h1>Set your savings rate &amp; stablecoin</h1>
+              <p>
+                Choose what percentage of every outgoing transaction is
+                automatically deducted and converted into your chosen stablecoin.
+              </p>
+            </div>
+            <div className="ob-card">
+              <div className="rate-layout">
+                <div>
+                  <div className="rate-options">
+                    {[2, 5, 10, 15, 20].map((pct) => (
+                      <button
+                        key={pct}
+                        type="button"
+                        className={ratePercent === pct ? "active" : ""}
+                        onClick={() => setRatePercent(pct)}
+                      >
+                        {pct}%
+                      </button>
+                    ))}
+                  </div>
+                  <div className="rate-slider">
+                    <div>
+                      <span style={{ fontSize: 11, color: "#85898a" }}>
+                        Custom savings percentage
+                      </span>
+                      <strong style={{ fontSize: 24 }}>{ratePercent}%</strong>
+                    </div>
+                    <input
+                      type="range"
+                      min={1}
+                      max={50}
+                      value={ratePercent}
+                      onChange={(e) => setRatePercent(Number(e.target.value))}
+                    />
+                    <div style={{ fontSize: 10, color: "#9b9e9f" }}>
+                      <span>1%</span>
+                      <span>50% max onchain</span>
+                    </div>
+                  </div>
+
+                  <div style={{ marginTop: 20 }}>
+                    <span className="eyebrow">Target Stablecoin</span>
+                    <div className="chips" style={{ marginTop: 10 }}>
+                      {DEVNET_STABLECOINS.map((coin) => (
+                        <button
+                          key={coin.symbol}
+                          type="button"
+                          className={
+                            selectedCoin.symbol === coin.symbol ? "active" : ""
+                          }
+                          onClick={() => setSelectedCoin(coin)}
+                        >
+                          <Icon name="check" size={13} />
+                          {coin.symbol} ·{" "}
+                          {coin.isToken2022 ? "Token-2022" : "SPL"}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="example-card">
+                  <span className="eyebrow">Live Split Preview</span>
+                  <p style={{ marginTop: 14 }}>
+                    When your wallet sends a transaction worth
+                  </p>
+                  <strong style={{ fontSize: 28, display: "block", marginTop: 4 }}>
+                    $100.00
+                  </strong>
+                  <hr style={{ border: 0, borderTop: "1px solid #e6dbd4", margin: "16px 0" }} />
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      fontSize: 12,
+                    }}
+                  >
+                    <span>Auto-saved to Vault</span>
+                    <b style={{ color: "#bf624b" }}>
+                      +${ratePercent.toFixed(2)} {selectedCoin.symbol}
+                    </b>
+                  </div>
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      fontSize: 12,
+                      marginTop: 8,
+                    }}
+                  >
+                    <span>Sent to recipient</span>
+                    <b>${(100 - ratePercent).toFixed(2)}</b>
+                  </div>
+                </div>
+              </div>
+
+              <div className="ob-actions">
+                <Button variant="secondary" icon="back" onClick={() => setStep(1)}>
+                  Back
+                </Button>
+                <Button icon="forward" onClick={() => setStep(3)}>
+                  Continue
+                </Button>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {step === 3 && (
+          <section className="ob-shell wide">
+            <div className="ob-heading">
+              <h1>Firewall guardrails &amp; savings mode</h1>
+              <p>
+                Set your onchain daily spending limit and choose whether to save
+                flexibly or toward a target goal.
+              </p>
+            </div>
+            <div className="ob-card">
+              <div className="mode-grid">
+                <button
+                  type="button"
+                  className={`mode-card ${mode === "Flexible" ? "selected" : ""}`}
+                  onClick={() => setMode("Flexible")}
+                >
+                  <span className="iconbox" style={{ marginBottom: 12 }}>
+                    <Icon name="wallet" />
+                  </span>
+                  <h2 style={{ marginBottom: 4 }}>Flexible Savings</h2>
+                  <p>
+                    Auto-save every transaction and withdraw saved{" "}
+                    {selectedCoin.symbol} anytime under your daily firewall cap.
+                  </p>
+                </button>
+                <button
+                  type="button"
+                  className={`mode-card ${mode === "Target" ? "selected" : ""}`}
+                  onClick={() => setMode("Target")}
+                >
+                  <span className="iconbox" style={{ marginBottom: 12 }}>
+                    <Icon name="target" />
+                  </span>
+                  <h2 style={{ marginBottom: 4 }}>Target Savings</h2>
+                  <p>
+                    Track a specific financial goal (e.g. house down payment or
+                    emergency fund) with live completion progress.
+                  </p>
+                </button>
+              </div>
+
+              <div className="two-col" style={{ marginTop: 18, marginBottom: 0 }}>
+                <label className="ulysses-field">
+                  Onchain Daily Spending Cap ({selectedCoin.symbol})
+                  <input
+                    type="number"
+                    min="0"
+                    value={dailyCap}
+                    onChange={(e) => setDailyCap(e.target.value)}
+                    placeholder="500"
+                  />
+                </label>
+
+                {mode === "Target" ? (
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                    <label className="ulysses-field">
+                      Goal Name
+                      <input
+                        value={goalName}
+                        onChange={(e) => setGoalName(e.target.value)}
+                      />
+                    </label>
+                    <label className="ulysses-field">
+                      Target ({selectedCoin.symbol})
+                      <input
+                        type="number"
+                        min="1"
+                        value={targetAmount}
+                        onChange={(e) => setTargetAmount(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                ) : (
+                  <div className="notice success-notice" style={{ marginTop: 14 }}>
+                    <Icon name="shield" />
+                    <div>
+                      <b>Emergency Pause Included</b>
+                      <p>
+                        You can freeze all vault outflows in 1 click anytime from
+                        Savings Rules.
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="ob-actions">
+                <Button variant="secondary" icon="back" onClick={() => setStep(2)}>
+                  Back
+                </Button>
+                <Button icon="forward" onClick={() => setStep(4)}>
+                  Review &amp; Deploy Vault
+                </Button>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {step === 4 && (
+          <section className="ob-shell">
+            <div className="ob-heading">
+              <h1>Create your onchain vault</h1>
+              <p>
+                Sign one transaction to deploy your personal{" "}
+                <code>VaultConfig</code> PDA on Solana Devnet.
+              </p>
+            </div>
+            <div className="ob-card">
+              <dl className="info-list">
+                <div>
+                  <dt>Owner wallet</dt>
+                  <dd>{shortAddr(publicKey?.toBase58())}</dd>
+                </div>
+                <div>
+                  <dt>Vault PDA</dt>
+                  <dd>{shortAddr(vaultPda)}</dd>
+                </div>
+                <div>
+                  <dt>Savings percentage</dt>
+                  <dd>{ratePercent}% per transaction</dd>
+                </div>
+                <div>
+                  <dt>Target stablecoin</dt>
+                  <dd>{selectedCoin.symbol}</dd>
+                </div>
+                <div>
+                  <dt>Daily firewall cap</dt>
+                  <dd>
+                    {Number(dailyCap) > 0
+                      ? `$${dailyCap} ${selectedCoin.symbol}`
+                      : "Unlimited"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Mode</dt>
+                  <dd>
+                    {mode} Savings
+                    {mode === "Target" ? ` (${goalName} · $${targetAmount})` : ""}
+                  </dd>
+                </div>
+              </dl>
+
+              <div className="notice">
+                <Icon name="shield" />
+                <div>
+                  <b>Wallet approval required</b>
+                  <p>
+                    This calls <code>initialize_vault</code> on your deployed
+                    Solana Devnet Rust program.
+                  </p>
+                </div>
+              </div>
+
+              <div className="ob-actions">
+                <Button variant="secondary" icon="back" onClick={() => setStep(3)}>
+                  Back
+                </Button>
+                <Button
+                  icon="vault"
+                  disabled={busy}
+                  onClick={handleInitializeVault}
+                >
+                  {busy ? "Confirming on Devnet..." : "Sign & Create Vault"}
+                </Button>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {step === 5 && (
+          <section className="ob-shell">
+            <div className="ob-heading">
+              <h1>Your savings vault is live!</h1>
+              <p>
+                Optionally approve a capped SPL Token delegate allowance so
+                external wallet transactions can auto-sweep into your vault.
+              </p>
+            </div>
+            <div className="ob-card">
+              <div className="notice success-notice" style={{ marginTop: 0 }}>
+                <Icon name="check" />
+                <div>
+                  <b>Vault Confirmed on Solana Devnet</b>
+                  <p>
+                    PDA: <code>{shortAddr(vaultPda)}</code>{" "}
+                    {initSignature && (
+                      <>
+                        ·{" "}
+                        <a
+                          href={explorerTxUrl(initSignature)}
+                          target="_blank"
+                          rel="noreferrer"
+                          style={{ textDecoration: "underline" }}
+                        >
+                          View Tx on Explorer
+                        </a>
+                      </>
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              <div className="notice">
+                <Icon name="spark" />
+                <div style={{ flex: 1 }}>
+                  <b>Enable Automatic External-Tx Sweeps (SPL Delegation)</b>
+                  <p>
+                    Grants your own Vault PDA a capped 1,000 {selectedCoin.symbol}{" "}
+                    allowance so detected outgoing transactions auto-save without
+                    popups. Revocable in 1 click anytime.
+                  </p>
+                </div>
+                <Button
+                  variant={delegateSignature ? "secondary" : "primary"}
+                  disabled={busy || Boolean(delegateSignature)}
+                  onClick={handleApproveDelegation}
+                >
+                  {delegateSignature
+                    ? "Delegation Active"
+                    : busy
+                      ? "Approving..."
+                      : "Approve 1,000 Cap"}
+                </Button>
+              </div>
+
+              <div className="ob-actions">
+                <Button variant="secondary" onClick={finishSetup}>
+                  Skip for now
+                </Button>
+                <Button icon="forward" onClick={finishSetup}>
+                  Open Dashboard
+                </Button>
+              </div>
+            </div>
+          </section>
+        )}
+      </main>
+
+      <div className="toast-stack">
+        {toasts.map((t) => (
+          <div className={`toast ${t.tone}`} key={t.id}>
+            <span>
+              <Icon name={t.tone === "error" ? "info" : "check"} size={14} />
+            </span>
+            <div>
+              <b>{t.title}</b>
+              <p>{t.message}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setToasts((v) => v.filter((x) => x.id !== t.id))}
+            >
+              <Icon name="close" size={14} />
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

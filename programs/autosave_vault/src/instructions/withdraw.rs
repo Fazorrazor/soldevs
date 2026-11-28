@@ -55,11 +55,7 @@ pub fn handler(ctx: Context<Withdraw>, amount: u64) -> Result<()> {
     };
 
     token_interface::transfer_checked(
-        CpiContext::new_with_signer(
-            ctx.accounts.token_program.key(),
-            cpi_accounts,
-            signer_seeds,
-        ),
+        CpiContext::new_with_signer(ctx.accounts.token_program.key(), cpi_accounts, signer_seeds),
         amount,
         ctx.accounts.stablecoin_mint.decimals,
     )?;

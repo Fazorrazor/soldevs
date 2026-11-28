@@ -65,10 +65,11 @@ create index if not exists idx_alerts_wallet_unread
   on public.alerts (wallet_address, created_at desc)
   where is_read = false;
 
--- Shared updated_at trigger
+-- Shared updated_at trigger (locked search_path per Postgres security best practices)
 create or replace function public.set_updated_at()
 returns trigger
 language plpgsql
+set search_path = ''
 as $$
 begin
   new.updated_at = now();
@@ -91,30 +92,30 @@ alter table public.savings_goals enable row level security;
 alter table public.detected_sweeps enable row level security;
 alter table public.alerts enable row level security;
 
--- Read policies scoped by JWT wallet claim (or service_role bypasses RLS for server webhooks/APIs)
+-- Read/write policies using cached (select auth.jwt()) evaluation
 drop policy if exists "Users read own savings goals" on public.savings_goals;
 create policy "Users read own savings goals"
   on public.savings_goals for select
-  using (wallet_address = coalesce(auth.jwt() ->> 'wallet_address', ''));
+  using (wallet_address = coalesce((select auth.jwt()) ->> 'wallet_address', ''));
 
 drop policy if exists "Users manage own savings goals" on public.savings_goals;
 create policy "Users manage own savings goals"
   on public.savings_goals for all
-  using (wallet_address = coalesce(auth.jwt() ->> 'wallet_address', ''))
-  with check (wallet_address = coalesce(auth.jwt() ->> 'wallet_address', ''));
+  using (wallet_address = coalesce((select auth.jwt()) ->> 'wallet_address', ''))
+  with check (wallet_address = coalesce((select auth.jwt()) ->> 'wallet_address', ''));
 
 drop policy if exists "Users read own detected sweeps" on public.detected_sweeps;
 create policy "Users read own detected sweeps"
   on public.detected_sweeps for select
-  using (wallet_address = coalesce(auth.jwt() ->> 'wallet_address', ''));
+  using (wallet_address = coalesce((select auth.jwt()) ->> 'wallet_address', ''));
 
 drop policy if exists "Users read own alerts" on public.alerts;
 create policy "Users read own alerts"
   on public.alerts for select
-  using (wallet_address = coalesce(auth.jwt() ->> 'wallet_address', ''));
+  using (wallet_address = coalesce((select auth.jwt()) ->> 'wallet_address', ''));
 
 drop policy if exists "Users mark own alerts read" on public.alerts;
 create policy "Users mark own alerts read"
   on public.alerts for update
-  using (wallet_address = coalesce(auth.jwt() ->> 'wallet_address', ''))
-  with check (wallet_address = coalesce(auth.jwt() ->> 'wallet_address', ''));
+  using (wallet_address = coalesce((select auth.jwt()) ->> 'wallet_address', ''))
+  with check (wallet_address = coalesce((select auth.jwt()) ->> 'wallet_address', ''));

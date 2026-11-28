@@ -44,7 +44,7 @@ pub fn handler(
     sweeper_authority: Pubkey,
 ) -> Result<()> {
     require!(
-        savings_bps >= 1 && savings_bps <= MAX_SAVINGS_BPS,
+        (1..=MAX_SAVINGS_BPS).contains(&savings_bps),
         VaultError::InvalidSavingsBps
     );
 

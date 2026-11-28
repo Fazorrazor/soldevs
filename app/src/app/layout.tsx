@@ -3,9 +3,9 @@ import { WalletProvider } from "@/components/WalletProvider";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "SolDevs — Auto-Save Stablecoin Vault on Solana",
+  title: "Ulysses by SolDevs — Auto-Save Stablecoin Vault on Solana",
   description:
-    "Automatically save a predefined percentage of every wallet transaction into your chosen stablecoin with onchain firewall protection.",
+    "Behavioural auto-savings on Solana Devnet: automatically save a predefined percentage of every transaction into your chosen stablecoin with an onchain Rust firewall and AI coach.",
 };
 
 export default function RootLayout({
@@ -15,7 +15,7 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en">
-      <body className="min-h-screen antialiased">
+      <body className="ulysses-root min-h-screen antialiased">
         <WalletProvider>{children}</WalletProvider>
       </body>
     </html>
