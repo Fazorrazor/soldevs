@@ -1,0 +1,19 @@
+[toolchain]
+package_manager = "pnpm"
+
+[features]
+resolution = true
+skip-lint = false
+
+[programs.localnet]
+autosave_vault = "AztvYF6USKq5grBqgyaLZkHX4AKYvvsHUtyeuHC6fn7m"
+
+[programs.devnet]
+autosave_vault = "AztvYF6USKq5grBqgyaLZkHX4AKYvvsHUtyeuHC6fn7m"
+
+[provider]
+cluster = "devnet"
+wallet = "~/.config/solana/id.json"
+
+[scripts]
+test = "NODE_PATH=./app/node_modules pnpm --dir app exec tsx ../tests/autosave_vault.ts"
