@@ -1656,10 +1656,88 @@ body:has(.app-shell) {
   transition: background-color 140ms var(--ease-out);
 }
 
+.balance-hero-aside {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.btn-hero {
+  min-height: 34px;
+  padding: 0 13px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    transform 140ms var(--ease-out),
+    background-color 150ms var(--ease-out),
+    border-color 150ms var(--ease-out);
+}
+
+.btn-hero:active {
+  transform: scale(0.97);
+}
+
 @media (hover: hover) and (pointer: fine) {
   .vault-address button:hover {
     background: rgba(255, 255, 255, 0.2);
   }
+  .btn-hero:hover {
+    background: rgba(255, 255, 255, 0.24);
+    border-color: rgba(255, 255, 255, 0.38);
+  }
+}
+
+.send-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.9fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.card-actions-end {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.split-bar {
+  height: 10px;
+  border-radius: 999px;
+  background: #eceee9;
+  overflow: hidden;
+  display: flex;
+  margin: 16px 0 8px;
+}
+
+.split-bar-send {
+  background: var(--bg-ink);
+  transition: width 240ms var(--ease-out);
+}
+
+.split-bar-save {
+  background: var(--success);
+  transition: width 240ms var(--ease-out);
+}
+
+.split-legend {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-bottom: 14px;
 }
 
 .two-col {
@@ -2920,6 +2998,7 @@ body:has(.app-shell) {
   .lower-grid,
   .overview-grid,
   .coach-layout,
+  .send-layout,
   .quickstart-steps {
     grid-template-columns: 1fr;
   }
@@ -2965,6 +3044,9 @@ body:has(.app-shell) {
   .welcome,
   .page-intro {
     flex-direction: column;
+    align-items: flex-start;
+  }
+  .balance-hero-aside {
     align-items: flex-start;
   }
   .ob-top {
