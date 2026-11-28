@@ -1,0 +1,10 @@
+{
+  "description": "Monitor Solana wallet activity, manage savings rules, and track USDC contributions in flexible or goal-based on-chain vaults.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
