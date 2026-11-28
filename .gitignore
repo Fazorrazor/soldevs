@@ -1,4 +1,33 @@
 # Local / temporary files
 Screenshot_20261128_151416_WhatsApp.jpg
+.vercel
+.env*.local
 .DS_Store
 Thumbs.db
+
+# Rust / Anchor build artifacts & keypairs
+target/
+.anchor/
+test-ledger/
+**/*-keypair.json
+
+# Node / Next.js
+node_modules/
+app/.next/
+app/out/
+.vercel/
+*.tsbuildinfo
+
+# Environment files
+.env
+.env.local
+.env.*.local
+app/.env
+app/.env.local
+app/.env.*.local
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*

@@ -1,0 +1,252 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  web-ci:
+    name: Web CI (Next.js / pnpm)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Detect web app directory
+        id: detect
+        shell: bash
+        run: |
+          WEB_DIR=""
+          for candidate in "app" "." "web" "apps/web" "frontend"; do
+            if [ -f "$candidate/package.json" ]; then
+              WEB_DIR="$candidate"
+              break
+            fi
+          done
+
+          if [ -z "$WEB_DIR" ]; then
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Web CI"
+              echo "No \`package.json\` detected yet (checked \`app/\`, \`.\`, \`web/\`, \`apps/web/\`, \`frontend/\`)."
+              echo "Lint, typecheck, test, and build checks will activate automatically once the Next.js app is committed."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          echo "found=true" >> "$GITHUB_OUTPUT"
+          echo "dir=$WEB_DIR" >> "$GITHUB_OUTPUT"
+
+          if [ -f "$WEB_DIR/pnpm-lock.yaml" ]; then
+            echo "has_lockfile=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_lockfile=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [ -f "$WEB_DIR/tsconfig.json" ]; then
+            echo "has_tsconfig=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_tsconfig=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          node -e '
+            const fs = require("fs");
+            const pkg = JSON.parse(fs.readFileSync(process.argv[1] + "/package.json", "utf8"));
+            const scripts = pkg.scripts || {};
+            const out = process.env.GITHUB_OUTPUT;
+            const hasPkgMgrPnpm = typeof pkg.packageManager === "string" && pkg.packageManager.startsWith("pnpm@");
+            fs.appendFileSync(out, `pnpm_version=${hasPkgMgrPnpm ? "" : "9"}\n`);
+            for (const name of ["lint", "typecheck", "test", "build"]) {
+              fs.appendFileSync(out, `has_${name}=${Boolean(scripts[name])}\n`);
+            }
+          ' "$WEB_DIR"
+
+      - name: Setup pnpm
+        if: steps.detect.outputs.found == 'true'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: ${{ steps.detect.outputs.pnpm_version }}
+          package_json_file: ${{ steps.detect.outputs.dir }}/package.json
+
+      - name: Setup Node.js
+        if: steps.detect.outputs.found == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: ${{ steps.detect.outputs.has_lockfile == 'true' && 'pnpm' || '' }}
+          cache-dependency-path: ${{ steps.detect.outputs.has_lockfile == 'true' && format('{0}/pnpm-lock.yaml', steps.detect.outputs.dir) || '' }}
+
+      - name: Install dependencies
+        if: steps.detect.outputs.found == 'true'
+        working-directory: ${{ steps.detect.outputs.dir }}
+        env:
+          HAS_LOCKFILE: ${{ steps.detect.outputs.has_lockfile }}
+        run: |
+          if [ "$HAS_LOCKFILE" = "true" ]; then
+            pnpm install --frozen-lockfile
+          else
+            pnpm install
+          fi
+
+      - name: Lint
+        if: steps.detect.outputs.found == 'true' && steps.detect.outputs.has_lint == 'true'
+        working-directory: ${{ steps.detect.outputs.dir }}
+        run: pnpm run lint
+
+      - name: Typecheck
+        if: steps.detect.outputs.found == 'true' && (steps.detect.outputs.has_typecheck == 'true' || steps.detect.outputs.has_tsconfig == 'true')
+        working-directory: ${{ steps.detect.outputs.dir }}
+        env:
+          HAS_TYPECHECK: ${{ steps.detect.outputs.has_typecheck }}
+        run: |
+          if [ "$HAS_TYPECHECK" = "true" ]; then
+            pnpm run typecheck
+          else
+            pnpm exec tsc --noEmit
+          fi
+
+      - name: Test
+        if: steps.detect.outputs.found == 'true' && steps.detect.outputs.has_test == 'true'
+        working-directory: ${{ steps.detect.outputs.dir }}
+        run: pnpm run test
+
+      - name: Build
+        if: steps.detect.outputs.found == 'true' && steps.detect.outputs.has_build == 'true'
+        working-directory: ${{ steps.detect.outputs.dir }}
+        run: pnpm run build
+
+  anchor-ci:
+    name: Solana Anchor CI (Rust)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Detect Anchor / Rust project
+        id: detect
+        shell: bash
+        run: |
+          RUST_DIR=""
+          HAS_ANCHOR="false"
+          for candidate in "." "anchor" "programs" "solana"; do
+            if [ -f "$candidate/Anchor.toml" ]; then
+              RUST_DIR="$candidate"
+              HAS_ANCHOR="true"
+              break
+            elif [ -f "$candidate/Cargo.toml" ]; then
+              RUST_DIR="$candidate"
+              break
+            fi
+          done
+
+          if [ -z "$RUST_DIR" ]; then
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Solana Anchor CI"
+              echo "No \`Anchor.toml\` or \`Cargo.toml\` detected yet (checked \`.\`, \`anchor/\`, \`programs/\`, \`solana/\`)."
+              echo "Rust formatting, Clippy, and Anchor build checks will activate automatically once onchain programs are committed."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          echo "found=true" >> "$GITHUB_OUTPUT"
+          echo "dir=$RUST_DIR" >> "$GITHUB_OUTPUT"
+          echo "has_anchor=$HAS_ANCHOR" >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust toolchain
+        if: steps.detect.outputs.found == 'true'
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Rust build artifacts
+        if: steps.detect.outputs.found == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ${{ steps.detect.outputs.dir }}
+
+      - name: Check Rust formatting
+        if: steps.detect.outputs.found == 'true'
+        working-directory: ${{ steps.detect.outputs.dir }}
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        if: steps.detect.outputs.found == 'true'
+        working-directory: ${{ steps.detect.outputs.dir }}
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Cache Solana & Anchor toolchains
+        if: steps.detect.outputs.found == 'true' && steps.detect.outputs.has_anchor == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.local/share/solana
+            ~/.avm
+            ~/.cargo/bin/avm
+            ~/.cargo/bin/anchor
+          key: solana-anchor-${{ runner.os }}-v1
+
+      - name: Install Solana & Anchor CLI
+        if: steps.detect.outputs.found == 'true' && steps.detect.outputs.has_anchor == 'true'
+        shell: bash
+        run: |
+          if ! command -v solana >/dev/null 2>&1; then
+            sh -c "$(curl -sSfL https://release.anza.xyz/stable/install)"
+          fi
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/share/solana/install/active_release/bin:$HOME/.avm/bin:$HOME/.cargo/bin:$PATH"
+
+          if ! command -v anchor >/dev/null 2>&1; then
+            cargo install --git https://github.com/coral-xyz/anchor avm --force
+            avm install latest
+            avm use latest
+          fi
+
+      - name: Build Anchor programs
+        if: steps.detect.outputs.found == 'true' && steps.detect.outputs.has_anchor == 'true'
+        working-directory: ${{ steps.detect.outputs.dir }}
+        run: anchor build
+
+      - name: Run Cargo tests (non-Anchor Rust)
+        if: steps.detect.outputs.found == 'true' && steps.detect.outputs.has_anchor == 'false'
+        working-directory: ${{ steps.detect.outputs.dir }}
+        run: cargo test
+
+  ci-gate:
+    name: CI Gate
+    needs: [web-ci, anchor-ci]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Evaluate CI job results
+        shell: bash
+        env:
+          WEB_RESULT: ${{ needs.web-ci.result }}
+          ANCHOR_RESULT: ${{ needs.anchor-ci.result }}
+        run: |
+          {
+            echo "### CI Gate Summary"
+            echo "| Job | Status |"
+            echo "| --- | --- |"
+            echo "| Web CI (Next.js / pnpm) | \`$WEB_RESULT\` |"
+            echo "| Solana Anchor CI (Rust) | \`$ANCHOR_RESULT\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [[ "$WEB_RESULT" != "success" && "$WEB_RESULT" != "skipped" ]] || \
+             [[ "$ANCHOR_RESULT" != "success" && "$ANCHOR_RESULT" != "skipped" ]]; then
+            echo "::error::One or more required CI checks failed."
+            exit 1
+          fi

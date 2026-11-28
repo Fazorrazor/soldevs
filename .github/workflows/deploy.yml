@@ -1,0 +1,269 @@
+name: Deploy to Vercel
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+  VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+  VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+  VERCEL_CLI_VERSION: "67"
+
+jobs:
+  deploy-preview:
+    name: Vercel Preview Deploy
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+    environment:
+      name: preview
+      url: ${{ steps.deploy.outputs.url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check deployment prerequisites
+        id: check
+        shell: bash
+        run: |
+          WEB_DIR=""
+          for candidate in "app" "." "web" "apps/web" "frontend"; do
+            if [ -f "$candidate/package.json" ]; then
+              WEB_DIR="$candidate"
+              break
+            fi
+          done
+
+          MISSING=""
+          [ -z "$WEB_DIR" ] && MISSING="${MISSING}\n- Web app \`package.json\` not found yet"
+          [ -z "$VERCEL_TOKEN" ] && MISSING="${MISSING}\n- Secret \`VERCEL_TOKEN\` not set"
+          [ -z "$VERCEL_ORG_ID" ] && MISSING="${MISSING}\n- Secret \`VERCEL_ORG_ID\` not set"
+          [ -z "$VERCEL_PROJECT_ID" ] && MISSING="${MISSING}\n- Secret \`VERCEL_PROJECT_ID\` not set"
+
+          if [ -n "$MISSING" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Vercel Preview Deploy Skipped"
+              echo "Complete the following to enable automatic preview deployments:"
+              printf "%b\n" "$MISSING"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+          echo "dir=$WEB_DIR" >> "$GITHUB_OUTPUT"
+
+          node -e '
+            const fs = require("fs");
+            const pkg = JSON.parse(fs.readFileSync(process.argv[1] + "/package.json", "utf8"));
+            const hasPkgMgrPnpm = typeof pkg.packageManager === "string" && pkg.packageManager.startsWith("pnpm@");
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `pnpm_version=${hasPkgMgrPnpm ? "" : "9"}\n`);
+          ' "$WEB_DIR"
+
+      - name: Setup pnpm
+        if: steps.check.outputs.ready == 'true'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: ${{ steps.check.outputs.pnpm_version }}
+          package_json_file: ${{ steps.check.outputs.dir }}/package.json
+
+      - name: Setup Node.js
+        if: steps.check.outputs.ready == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      - name: Install Vercel CLI
+        if: steps.check.outputs.ready == 'true'
+        run: npm install -g "vercel@${VERCEL_CLI_VERSION}"
+
+      - name: Pull Vercel environment (preview)
+        if: steps.check.outputs.ready == 'true'
+        run: vercel pull --yes --environment=preview
+
+      - name: Build project artifacts (preview)
+        if: steps.check.outputs.ready == 'true'
+        run: vercel build
+
+      - name: Deploy prebuilt artifacts to Vercel (preview)
+        if: steps.check.outputs.ready == 'true'
+        id: deploy
+        shell: bash
+        run: |
+          DEPLOY_URL=$(vercel deploy --prebuilt)
+          echo "url=$DEPLOY_URL" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke check preview deployment
+        if: steps.check.outputs.ready == 'true' && steps.deploy.outputs.url != ''
+        shell: bash
+        env:
+          DEPLOY_URL: ${{ steps.deploy.outputs.url }}
+          BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+        run: |
+          HEADER_ARGS=()
+          if [ -n "$BYPASS_SECRET" ]; then
+            HEADER_ARGS=(-H "x-vercel-protection-bypass: $BYPASS_SECRET")
+          fi
+          STATUS=$(curl -sS -o /dev/null -w "%{http_code}" "${HEADER_ARGS[@]}" "$DEPLOY_URL")
+          echo "Preview HTTP status: $STATUS"
+          {
+            echo "### Vercel Preview Deployment"
+            echo "- **URL:** $DEPLOY_URL"
+            echo "- **Commit:** \`${GITHUB_SHA::7}\`"
+            echo "- **Smoke check:** HTTP \`$STATUS\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Comment Preview URL on PR
+        if: steps.check.outputs.ready == 'true' && steps.deploy.outputs.url != ''
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          DEPLOY_URL: ${{ steps.deploy.outputs.url }}
+        with:
+          script: |
+            const marker = '<!-- soldevs-vercel-preview -->';
+            const body = [
+              marker,
+              '### Vercel Preview Deployment',
+              `- **URL:** ${process.env.DEPLOY_URL}`,
+              `- **Commit:** \`${context.payload.pull_request.head.sha.slice(0, 7)}\``
+            ].join('\n');
+
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+            });
+
+            const existing = comments.find((c) => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body,
+              });
+            }
+
+  deploy-production:
+    name: Vercel Production Deploy
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: production
+      url: ${{ steps.deploy.outputs.url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check deployment prerequisites
+        id: check
+        shell: bash
+        run: |
+          WEB_DIR=""
+          for candidate in "app" "." "web" "apps/web" "frontend"; do
+            if [ -f "$candidate/package.json" ]; then
+              WEB_DIR="$candidate"
+              break
+            fi
+          done
+
+          MISSING=""
+          [ -z "$WEB_DIR" ] && MISSING="${MISSING}\n- Web app \`package.json\` not found yet"
+          [ -z "$VERCEL_TOKEN" ] && MISSING="${MISSING}\n- Secret \`VERCEL_TOKEN\` not set"
+          [ -z "$VERCEL_ORG_ID" ] && MISSING="${MISSING}\n- Secret \`VERCEL_ORG_ID\` not set"
+          [ -z "$VERCEL_PROJECT_ID" ] && MISSING="${MISSING}\n- Secret \`VERCEL_PROJECT_ID\` not set"
+
+          if [ -n "$MISSING" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Vercel Production Deploy Skipped"
+              echo "Complete the following to enable automatic production deployments:"
+              printf "%b\n" "$MISSING"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+          echo "dir=$WEB_DIR" >> "$GITHUB_OUTPUT"
+
+          node -e '
+            const fs = require("fs");
+            const pkg = JSON.parse(fs.readFileSync(process.argv[1] + "/package.json", "utf8"));
+            const hasPkgMgrPnpm = typeof pkg.packageManager === "string" && pkg.packageManager.startsWith("pnpm@");
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `pnpm_version=${hasPkgMgrPnpm ? "" : "9"}\n`);
+          ' "$WEB_DIR"
+
+      - name: Setup pnpm
+        if: steps.check.outputs.ready == 'true'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: ${{ steps.check.outputs.pnpm_version }}
+          package_json_file: ${{ steps.check.outputs.dir }}/package.json
+
+      - name: Setup Node.js
+        if: steps.check.outputs.ready == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      - name: Install Vercel CLI
+        if: steps.check.outputs.ready == 'true'
+        run: npm install -g "vercel@${VERCEL_CLI_VERSION}"
+
+      - name: Pull Vercel environment (production)
+        if: steps.check.outputs.ready == 'true'
+        run: vercel pull --yes --environment=production
+
+      - name: Build project artifacts (production)
+        if: steps.check.outputs.ready == 'true'
+        run: vercel build --prod
+
+      - name: Deploy prebuilt artifacts to Vercel (production)
+        if: steps.check.outputs.ready == 'true'
+        id: deploy
+        shell: bash
+        run: |
+          DEPLOY_URL=$(vercel deploy --prebuilt --prod)
+          echo "url=$DEPLOY_URL" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke check production deployment
+        if: steps.check.outputs.ready == 'true' && steps.deploy.outputs.url != ''
+        shell: bash
+        env:
+          DEPLOY_URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          STATUS=$(curl -sS -o /dev/null -w "%{http_code}" "$DEPLOY_URL")
+          echo "Production HTTP status: $STATUS"
+          {
+            echo "### Vercel Production Deployment"
+            echo "- **URL:** $DEPLOY_URL"
+            echo "- **Commit:** \`${GITHUB_SHA::7}\`"
+            echo "- **Smoke check:** HTTP \`$STATUS\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$STATUS" -ge 500 ]; then
+            echo "::error::Production smoke check returned HTTP $STATUS"
+            exit 1
+          fi
