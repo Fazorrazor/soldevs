@@ -289,6 +289,7 @@ export function UlyssesDashboard({
     Map<string, ActivityEntry & { ts: number; expiresAt: number }>
   >(new Map());
   const syncTimersRef = useRef<number[]>([]);
+  const sweepSyncInFlightRef = useRef(false);
 
   const addOptimisticActivity = useCallback((entry: ActivityEntry) => {
     const now = Date.now();
@@ -619,9 +620,46 @@ export function UlyssesDashboard({
     };
   }, []);
 
+  const syncExternalSweeps = useCallback(async () => {
+    if (!publicKey || sweepSyncInFlightRef.current) return;
+    sweepSyncInFlightRef.current = true;
+    try {
+      const res = await fetch("/api/sweeps/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          walletAddress: publicKey.toBase58(),
+          lookbackMinutes: 15,
+        }),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const sweptItems = Array.isArray(data?.swept) ? data.swept : [];
+      const successful = sweptItems.filter(
+        (item: { status?: string }) => item.status === "swept"
+      );
+      if (successful.length > 0) {
+        for (const item of successful) {
+          pushToast(
+            `Auto-Saved +${formatUsd(Number(item.savedAmount ?? 0))} ${item.targetStablecoin ?? "USDC"}`,
+            `Detected ${Number(item.sourceAmount ?? 0).toFixed(item.asset === "SOL" ? 4 : 2)} ${item.asset ?? "SOL"} transfer and swept savings into your vault.`,
+            "success",
+            item.sweepSignature ?? item.sourceSignature
+          );
+        }
+        await refreshOnchainState({ silent: true });
+      }
+    } catch {
+      // Non-blocking background sync
+    } finally {
+      sweepSyncInFlightRef.current = false;
+    }
+  }, [publicKey, pushToast, refreshOnchainState]);
+
   useEffect(() => {
     void refreshOnchainState();
-  }, [refreshOnchainState]);
+    void syncExternalSweeps();
+  }, [refreshOnchainState, syncExternalSweeps]);
 
   // Real-time Solana WebSocket listeners + silent SWR polling for external wallet & webhook updates
   const vaultAddrKey = summary?.vault?.address.toBase58() ?? "";
@@ -635,6 +673,7 @@ export function UlyssesDashboard({
       if (debounceTimer) window.clearTimeout(debounceTimer);
       debounceTimer = window.setTimeout(() => {
         void refreshOnchainState({ silent: true });
+        void syncExternalSweeps();
         scheduleBackgroundReconcile([3500]);
       }, 450);
     };
@@ -669,6 +708,7 @@ export function UlyssesDashboard({
     const onFocusOrVisible = () => {
       if (document.visibilityState === "visible") {
         void refreshOnchainState({ silent: true });
+        void syncExternalSweeps();
       }
     };
     window.addEventListener("focus", onFocusOrVisible);
@@ -677,8 +717,9 @@ export function UlyssesDashboard({
     const pollId = window.setInterval(() => {
       if (document.visibilityState === "visible") {
         void refreshOnchainState({ silent: true });
+        void syncExternalSweeps();
       }
-    }, 12_000);
+    }, 10_000);
 
     return () => {
       if (debounceTimer) window.clearTimeout(debounceTimer);
@@ -695,6 +736,7 @@ export function UlyssesDashboard({
     vaultAddrKey,
     vaultAtaKey,
     refreshOnchainState,
+    syncExternalSweeps,
     scheduleBackgroundReconcile,
   ]);
 
