@@ -186,7 +186,6 @@ export function UlyssesDashboard({
 
   // Action busy flags
   const [txBusy, setTxBusy] = useState(false);
-  const [simBusy, setSimBusy] = useState(false);
   const [faucetBusy, setFaucetBusy] = useState(false);
   const [webhookBusy, setWebhookBusy] = useState(false);
   const [webhookStatus, setWebhookStatus] = useState<{
@@ -450,29 +449,21 @@ export function UlyssesDashboard({
           const contribution =
             s.status === "swept"
               ? `+${formatUsd(savedAmt)} ${s.target_stablecoin}`
-              : s.status === "failed"
-                ? `Failed · needs ${s.target_stablecoin}`
-                : s.status === "blocked"
-                  ? "Skipped (Paused)"
-                  : "Pending";
+              : "—";
 
           const statusLabel =
             s.status === "swept"
-              ? "Saved"
-              : s.status === "failed"
-                ? "Failed"
-                : s.status === "blocked"
-                  ? "Paused"
-                  : "Pending";
+              ? "Completed"
+              : s.status === "pending"
+                ? "Pending"
+                : "Failed";
 
           const tone: ActivityEntry["tone"] =
             s.status === "swept"
               ? "green"
-              : s.status === "failed"
-                ? "red"
-                : s.status === "blocked"
-                  ? "orange"
-                  : "blue";
+              : s.status === "pending"
+                ? "blue"
+                : "red";
 
           merged.push({
             ts,
@@ -487,10 +478,6 @@ export function UlyssesDashboard({
           });
         }
 
-        const rulePctLabel = vSummary.vault
-          ? `${(vSummary.vault.savingsBps / 100).toFixed(1)}% rule`
-          : "Savings";
-
         for (const s of vaultSigs) {
           if (seen.has(s.signature)) continue;
           seen.add(s.signature);
@@ -499,12 +486,12 @@ export function UlyssesDashboard({
           merged.push({
             ts,
             signature: s.signature,
-            title: s.err ? "Failed Savings Activity" : "Savings Account Activity",
+            title: s.err ? "Savings Account Activity" : "Savings Account Activity",
             type: "Savings Vault",
             date: ts ? dateFmt.format(new Date(ts)) : "Recent",
             amount: shortAddr(s.signature),
-            contribution: rulePctLabel,
-            status: s.err ? "Failed" : "Confirmed",
+            contribution: "—",
+            status: s.err ? "Failed" : "Completed",
             tone: s.err ? "red" : "green",
           });
         }
@@ -517,12 +504,12 @@ export function UlyssesDashboard({
           merged.push({
             ts,
             signature: s.signature,
-            title: s.err ? "Failed Wallet Transfer" : "Connected Wallet Transfer",
+            title: "Connected Wallet Transfer",
             type: "Wallet Activity",
             date: ts ? dateFmt.format(new Date(ts)) : "Recent",
             amount: shortAddr(s.signature),
-            contribution: "Wallet tx",
-            status: s.err ? "Failed" : "Confirmed",
+            contribution: "—",
+            status: s.err ? "Failed" : "Completed",
             tone: s.err ? "red" : "green",
           });
         }
@@ -1174,7 +1161,7 @@ export function UlyssesDashboard({
           date: "Just now",
           amount: shortAddr(sig),
           contribution: `+${formatUsd(estSavedUsd)} ${activeCoin.symbol}`,
-          status: "Converting…",
+          status: "Pending",
           tone: "blue",
         });
         pushToast(
@@ -1209,7 +1196,7 @@ export function UlyssesDashboard({
               settleData.targetStablecoin ?? activeCoin.symbol;
             updateOptimisticActivity(sig, {
               contribution: `+${formatUsd(settledUsd)} ${settledSym}`,
-              status: "Saved",
+              status: "Completed",
               tone: "green",
             });
             pushToast(
@@ -1290,7 +1277,7 @@ export function UlyssesDashboard({
         date: "Just now",
         amount: shortAddr(sig),
         contribution: `+${formatUsd(saved)} ${activeCoin.symbol}`,
-        status: "Confirming…",
+        status: "Pending",
         tone: "blue",
       });
       pushToast(
@@ -1305,7 +1292,7 @@ export function UlyssesDashboard({
       void (async () => {
         try {
           await connection.confirmTransaction(sig, "confirmed");
-          updateOptimisticActivity(sig, { status: "Confirmed", tone: "green" });
+          updateOptimisticActivity(sig, { status: "Completed", tone: "green" });
           scheduleBackgroundReconcile([500, 3500]);
         } catch (err) {
           setSummary(prevSummary);
@@ -1668,10 +1655,9 @@ export function UlyssesDashboard({
     }
   };
 
-  const handleWithdraw = async (simulateOnly = false) => {
+  const handleWithdraw = async () => {
     if (!publicKey || !vault) return;
-    if (simulateOnly) setSimBusy(true);
-    else setTxBusy(true);
+    setTxBusy(true);
     try {
       const destPk = new PublicKey(withdrawDest.trim() || publicKey.toBase58());
       const amountNum = Number(withdrawAmount) || 0;
@@ -1685,17 +1671,6 @@ export function UlyssesDashboard({
 
       const verdict = await simulateBuiltTx(tx);
       setWithdrawSim(verdict);
-      if (simulateOnly) {
-        pushToast(
-          verdict.safeToSign
-            ? "Withdrawal Limit Check Passed"
-            : "Withdrawal Blocked by Your Limits",
-          verdict.summary,
-          verdict.safeToSign ? "info" : "error"
-        );
-        return;
-      }
-
       if (!verdict.safeToSign) {
         pushToast("Withdrawal Blocked Before Signing", verdict.summary, "error");
         return;
@@ -1737,7 +1712,7 @@ export function UlyssesDashboard({
         date: "Just now",
         amount: shortAddr(sig),
         contribution: `-${formatUsd(amountNum)} ${activeCoin.symbol}`,
-        status: "Confirming…",
+        status: "Pending",
         tone: "blue",
       });
       pushToast(
@@ -1751,7 +1726,7 @@ export function UlyssesDashboard({
       void (async () => {
         try {
           await connection.confirmTransaction(sig, "confirmed");
-          updateOptimisticActivity(sig, { status: "Confirmed", tone: "green" });
+          updateOptimisticActivity(sig, { status: "Completed", tone: "green" });
           scheduleBackgroundReconcile([500, 3500]);
         } catch (err) {
           setSummary(prevSummary);
@@ -1771,7 +1746,6 @@ export function UlyssesDashboard({
         "error"
       );
     } finally {
-      setSimBusy(false);
       setTxBusy(false);
     }
   };
@@ -2910,8 +2884,8 @@ export function UlyssesDashboard({
                     {(
                       [
                         ["all", `All (${onchainActivity.length})`],
-                        ["confirmed", `Confirmed (${confirmedCount})`],
-                        ["failed", `Blocked / Failed (${failedCount})`],
+                        ["confirmed", `Completed (${confirmedCount})`],
+                        ["failed", `Failed (${failedCount})`],
                       ] as const
                     ).map(([id, label]) => (
                       <button
@@ -2935,7 +2909,7 @@ export function UlyssesDashboard({
                         <th>Transaction</th>
                         <th>Type</th>
                         <th>Timestamp</th>
-                        <th>Savings / Details</th>
+                        <th>Saved</th>
                         <th>Status</th>
                         <th>Explorer</th>
                       </tr>
@@ -2968,7 +2942,21 @@ export function UlyssesDashboard({
                             </td>
                             <td>{t.type}</td>
                             <td className="tnum">{t.date}</td>
-                            <td className="tnum">{t.contribution}</td>
+                            <td
+                              className="tnum"
+                              style={{
+                                fontWeight: t.contribution.startsWith("+")
+                                  ? 600
+                                  : 500,
+                                color: t.contribution.startsWith("+")
+                                  ? "var(--success)"
+                                  : t.contribution === "—"
+                                    ? "var(--text-muted)"
+                                    : "var(--text-primary)",
+                              }}
+                            >
+                              {t.contribution}
+                            </td>
                             <td>
                               <Status tone={t.tone}>{t.status}</Status>
                             </td>
@@ -3290,21 +3278,11 @@ export function UlyssesDashboard({
 
                   <div className="card-actions-end">
                     <Button
-                      variant="secondary"
-                      icon="shield"
-                      disabled={
-                        simBusy || !vault || (Number(withdrawAmount) || 0) <= 0
-                      }
-                      onClick={() => handleWithdraw(true)}
-                    >
-                      {simBusy ? "Checking…" : "Check Limit"}
-                    </Button>
-                    <Button
                       icon="arrow"
                       disabled={
                         txBusy || !vault || (Number(withdrawAmount) || 0) <= 0
                       }
-                      onClick={() => handleWithdraw(false)}
+                      onClick={() => handleWithdraw()}
                     >
                       {txBusy ? "Confirming…" : "Withdraw Funds"}
                     </Button>
