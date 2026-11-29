@@ -91,6 +91,16 @@ interface NoticeItem {
   txSignature?: string;
 }
 
+interface SavingsPlan {
+  id: string;
+  title: string;
+  mode: SavingsMode;
+  savingsRatePct: number;
+  targetAmountUsd: number;
+  targetStablecoin: "USDC" | "USDT" | "PYUSD";
+  status: string;
+}
+
 function sanitizeNoticeMessage(raw: string): string {
   const text = (raw || "").trim();
   if (!text) return "Something went wrong. Please try again.";
@@ -299,6 +309,18 @@ export function UlyssesDashboard({
   const [selectedTx, setSelectedTx] = useState<ActivityEntry | null>(null);
   const [loadingState, setLoadingState] = useState(false);
 
+  // Multi-savings plans state
+  const [savingsPlans, setSavingsPlans] = useState<SavingsPlan[]>([]);
+  const [planModalOpen, setPlanModalOpen] = useState(false);
+  const [newPlanTitle, setNewPlanTitle] = useState("");
+  const [newPlanMode, setNewPlanMode] = useState<SavingsMode>("Target");
+  const [newPlanRate, setNewPlanRate] = useState<number>(10);
+  const [newPlanTarget, setNewPlanTarget] = useState("");
+  const [newPlanCoin, setNewPlanCoin] = useState<"USDC" | "USDT" | "PYUSD">(
+    "USDC"
+  );
+  const [planBusy, setPlanBusy] = useState(false);
+
   // Action busy flags
   const [txBusy, setTxBusy] = useState(false);
   const [faucetBusy, setFaucetBusy] = useState(false);
@@ -489,15 +511,39 @@ export function UlyssesDashboard({
         setAllowlist(entries);
         setSolBalance(lamports / 1e9);
 
-        const firstGoal = Array.isArray(goalsData?.goals)
-          ? goalsData.goals.find(
-              (g: { status?: string; target_amount_usd?: number }) =>
-                g.status !== "archived" && Number(g.target_amount_usd) > 0
-            )
-          : null;
+        const rawGoals = Array.isArray(goalsData?.goals)
+          ? (goalsData.goals as Array<{
+              id: string;
+              title?: string;
+              mode?: string;
+              savings_rate_pct?: number | string;
+              target_amount_usd?: number | string;
+              target_stablecoin?: string;
+              status?: string;
+            }>)
+          : [];
+        const mappedPlans: SavingsPlan[] = rawGoals
+          .filter((g) => g.status !== "archived")
+          .map((g) => ({
+            id: g.id,
+            title: String(g.title ?? "Savings Plan"),
+            mode: g.mode === "Flexible" ? "Flexible" : "Target",
+            savingsRatePct: Number(g.savings_rate_pct) || 10,
+            targetAmountUsd: Number(g.target_amount_usd) || 0,
+            targetStablecoin:
+              g.target_stablecoin === "USDT" || g.target_stablecoin === "PYUSD"
+                ? g.target_stablecoin
+                : "USDC",
+            status: String(g.status ?? "active"),
+          }));
+        setSavingsPlans(mappedPlans);
+
+        const firstGoal = mappedPlans.find(
+          (g) => g.mode === "Target" && g.targetAmountUsd >= 500
+        );
         if (firstGoal) {
-          setGoalName(String(firstGoal.title ?? "Savings goal"));
-          setTargetAmount(Number(firstGoal.target_amount_usd) || 0);
+          setGoalName(firstGoal.title);
+          setTargetAmount(firstGoal.targetAmountUsd);
           setMode("Target");
         }
 
@@ -1567,6 +1613,168 @@ export function UlyssesDashboard({
     }
   };
 
+  const handleCreatePlan = async () => {
+    if (!publicKey) return;
+    const title = newPlanTitle.trim();
+    const targetNum = Number(newPlanTarget) || 0;
+    if (!title) {
+      pushToast("Enter a plan name", "Give your savings plan a name.", "error");
+      return;
+    }
+    if (newPlanMode === "Target" && targetNum < 500) {
+      pushToast(
+        "Minimum target is $500",
+        "Target savings plans require a goal of at least $500.",
+        "error"
+      );
+      return;
+    }
+
+    const tempId = `temp-${Date.now()}`;
+    const optimisticPlan: SavingsPlan = {
+      id: tempId,
+      title,
+      mode: newPlanMode,
+      savingsRatePct: newPlanRate,
+      targetAmountUsd: newPlanMode === "Target" ? targetNum : 0,
+      targetStablecoin: newPlanCoin,
+      status: "active",
+    };
+
+    const prevPlans = savingsPlans;
+    setSavingsPlans((prev) => [optimisticPlan, ...prev]);
+    if (newPlanMode === "Target") {
+      setGoalName(title);
+      setTargetAmount(targetNum);
+      setMode("Target");
+    }
+    setPlanModalOpen(false);
+    setNewPlanTitle("");
+    setNewPlanTarget("");
+    setPlanBusy(true);
+
+    try {
+      const res = await fetch("/api/goals", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          walletAddress: publicKey.toBase58(),
+          title,
+          mode: newPlanMode,
+          savingsRatePct: newPlanRate,
+          targetAmountUsd: newPlanMode === "Target" ? targetNum : 0,
+          targetStablecoin: newPlanCoin,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || data.details);
+      if (data.goal?.id) {
+        setSavingsPlans((prev) =>
+          prev.map((p) => (p.id === tempId ? { ...p, id: data.goal.id } : p))
+        );
+      }
+      pushToast(
+        "Savings Plan Created",
+        `${title} (${newPlanRate}% in ${newPlanCoin}) added to your savings.`,
+        "success"
+      );
+    } catch (err) {
+      setSavingsPlans(prevPlans);
+      pushToast(
+        "Could not save plan",
+        err instanceof Error ? err.message : String(err),
+        "error"
+      );
+    } finally {
+      setPlanBusy(false);
+    }
+  };
+
+  const handleDeletePlan = async (plan: SavingsPlan) => {
+    if (!publicKey) return;
+    const prevPlans = savingsPlans;
+    setSavingsPlans((prev) => prev.filter((p) => p.id !== plan.id));
+    try {
+      const res = await fetch(
+        `/api/goals?id=${encodeURIComponent(plan.id)}&wallet=${encodeURIComponent(publicKey.toBase58())}`,
+        { method: "DELETE" }
+      );
+      if (!res.ok) throw new Error("Failed to remove plan");
+      pushToast("Plan Removed", `${plan.title} was removed.`, "info");
+    } catch {
+      setSavingsPlans(prevPlans);
+      pushToast("Remove failed", "Could not remove savings plan.", "error");
+    }
+  };
+
+  const handleApplyPlanRule = async (plan: SavingsPlan) => {
+    const coin = DEVNET_STABLECOINS.find(
+      (c) => c.symbol === plan.targetStablecoin
+    );
+    setEditRatePct(plan.savingsRatePct);
+    if (plan.mode === "Target" && plan.targetAmountUsd >= 500) {
+      setGoalName(plan.title);
+      setTargetAmount(plan.targetAmountUsd);
+      setMode("Target");
+    } else {
+      setMode("Flexible");
+    }
+    if (!vault || !publicKey) return;
+    setTxBusy(true);
+    try {
+      const nextBps = Math.round(plan.savingsRatePct * 100);
+      const nextMint = coin ? new PublicKey(coin.mint) : vault.targetStablecoinMint;
+      const tx = await buildUpdateRulesTx(connection, {
+        owner: publicKey,
+        savingsBps: nextBps,
+        targetStablecoinMint: nextMint,
+      });
+      const sig = await sendTransaction(tx, connection);
+      const prevSummary = summary;
+      setSummary((prev) =>
+        prev && prev.vault
+          ? {
+              ...prev,
+              vault: {
+                ...prev.vault,
+                savingsBps: nextBps,
+                targetStablecoinMint: nextMint,
+              },
+            }
+          : prev
+      );
+      pushToast(
+        `Activated "${plan.title}"`,
+        `Auto-save rate set to ${plan.savingsRatePct}% in ${plan.targetStablecoin}.`,
+        "success",
+        sig
+      );
+      setTxBusy(false);
+      void (async () => {
+        try {
+          await connection.confirmTransaction(sig, "confirmed");
+          scheduleBackgroundReconcile([500, 3000]);
+        } catch (err) {
+          setSummary(prevSummary);
+          pushToast(
+            "Rule activation failed to confirm",
+            err instanceof Error ? err.message : String(err),
+            "error"
+          );
+          void refreshOnchainState({ silent: true });
+        }
+      })();
+    } catch (err) {
+      pushToast(
+        "Could not activate plan",
+        err instanceof Error ? err.message : String(err),
+        "error"
+      );
+    } finally {
+      setTxBusy(false);
+    }
+  };
+
   const handleSaveRules = async (overrideMint?: PublicKey) => {
     if (!publicKey || !vault) return;
     setTxBusy(true);
@@ -2119,6 +2327,25 @@ export function UlyssesDashboard({
               >
                 Send &amp; Save
               </Button>
+            )}
+            {page === "My Savings" && (
+              <>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  icon="wallet"
+                  onClick={() => setVisible(true)}
+                >
+                  Switch Wallet
+                </Button>
+                <Button
+                  size="sm"
+                  icon="plus"
+                  onClick={() => setPlanModalOpen(true)}
+                >
+                  New Savings Plan
+                </Button>
+              </>
             )}
             {page === "Transactions" && (
               <Button
@@ -2875,6 +3102,105 @@ export function UlyssesDashboard({
                     </a>
                   )}
                 </div>
+              </Card>
+
+              <Card className="plans-card">
+                <div className="card-head">
+                  <div>
+                    <h2>Your Savings Plans</h2>
+                    <p>
+                      Create multiple flexible or target savings plans on this
+                      wallet, or switch wallets anytime
+                    </p>
+                  </div>
+                </div>
+
+                {savingsPlans.length === 0 ? (
+                  <div className="plans-empty">
+                    <p>
+                      No custom savings plans yet. Create a Flexible or Target
+                      plan ($500 minimum) to organize your savings goals and
+                      percentages.
+                    </p>
+                    <Button
+                      size="sm"
+                      icon="plus"
+                      onClick={() => setPlanModalOpen(true)}
+                    >
+                      Create Savings Plan
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="plans-grid">
+                    {savingsPlans.map((plan) => {
+                      const pct =
+                        plan.mode === "Target" && plan.targetAmountUsd > 0
+                          ? Math.min(
+                              100,
+                              Math.round(
+                                (vaultBalanceUi / plan.targetAmountUsd) * 100
+                              )
+                            )
+                          : 0;
+                      const isCurrentRule =
+                        Math.abs(savingsPct - plan.savingsRatePct) < 0.01 &&
+                        activeCoin.symbol === plan.targetStablecoin;
+                      return (
+                        <div className="plan-tile" key={plan.id}>
+                          <div className="plan-tile-top">
+                            <div>
+                              <b>{plan.title}</b>
+                              <small>
+                                {plan.mode} · {plan.savingsRatePct}% into{" "}
+                                {plan.targetStablecoin}
+                              </small>
+                            </div>
+                            <span className="plan-rate tnum">
+                              {plan.savingsRatePct}%
+                            </span>
+                          </div>
+
+                          {plan.mode === "Target" &&
+                          plan.targetAmountUsd >= 500 ? (
+                            <div className="plan-progress">
+                              <div className="plan-progress-meta tnum">
+                                <span>
+                                  {formatUsd(vaultBalanceUi)} /{" "}
+                                  {formatUsdWhole(plan.targetAmountUsd)}
+                                </span>
+                                <b>{pct}%</b>
+                              </div>
+                              <Progress value={pct} tone="success" />
+                            </div>
+                          ) : (
+                            <p className="plan-flex-note">
+                              Flexible withdrawals anytime under your daily
+                              limit.
+                            </p>
+                          )}
+
+                          <div className="plan-tile-actions">
+                            <Button
+                              variant={isCurrentRule ? "secondary" : "primary"}
+                              size="sm"
+                              disabled={txBusy || !vault || isCurrentRule}
+                              onClick={() => void handleApplyPlanRule(plan)}
+                            >
+                              {isCurrentRule ? "Active Rule" : "Activate Rule"}
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => void handleDeletePlan(plan)}
+                            >
+                              Remove
+                            </Button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </Card>
 
               <Card>
@@ -4022,6 +4348,190 @@ export function UlyssesDashboard({
           </div>
         </main>
       </div>
+
+      {/* Create New Savings Plan Modal */}
+      {planModalOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="create-plan-title"
+          onMouseDown={() => setPlanModalOpen(false)}
+        >
+          <div className="modal" onMouseDown={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="modal-close"
+              aria-label="Close dialog"
+              onClick={() => setPlanModalOpen(false)}
+            >
+              <Icon name="close" size={15} />
+            </button>
+            <div className="modal-header-row">
+              <span className="iconbox" aria-hidden="true">
+                <Icon name="target" size={17} />
+              </span>
+              <div>
+                <h2 id="create-plan-title">New Savings Plan</h2>
+                <p>
+                  Add another savings goal or rate on this wallet, or switch to
+                  a different wallet.
+                </p>
+              </div>
+            </div>
+
+            <div className="tabs" role="tablist" style={{ width: "100%" }}>
+              <button
+                type="button"
+                role="tab"
+                style={{ flex: 1 }}
+                aria-selected={newPlanMode === "Target"}
+                className={newPlanMode === "Target" ? "active" : ""}
+                onClick={() => setNewPlanMode("Target")}
+              >
+                Target Savings
+              </button>
+              <button
+                type="button"
+                role="tab"
+                style={{ flex: 1 }}
+                aria-selected={newPlanMode === "Flexible"}
+                className={newPlanMode === "Flexible" ? "active" : ""}
+                onClick={() => setNewPlanMode("Flexible")}
+              >
+                Flexible Savings
+              </button>
+            </div>
+
+            <label className="ulysses-field">
+              Plan name
+              <input
+                placeholder="e.g. Travel Fund, Emergency Reserve"
+                value={newPlanTitle}
+                onChange={(e) => setNewPlanTitle(e.target.value)}
+              />
+            </label>
+
+            {newPlanMode === "Target" && (
+              <label className="ulysses-field">
+                Target amount ({newPlanCoin})
+                <div className="amount-input">
+                  <span>$</span>
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min="500"
+                    placeholder="500.00"
+                    value={newPlanTarget}
+                    onChange={(e) => setNewPlanTarget(e.target.value)}
+                  />
+                  <b>{newPlanCoin}</b>
+                </div>
+                <small
+                  className="modal-hint"
+                  style={
+                    newPlanTarget !== "" && Number(newPlanTarget) < 500
+                      ? { color: "var(--danger)" }
+                      : undefined
+                  }
+                >
+                  Minimum target is $500.
+                </small>
+              </label>
+            )}
+
+            <div className="modal-rate-box" style={{ marginTop: 14 }}>
+              <div className="modal-rate-head">
+                <span>Savings percentage</span>
+                <strong className="tnum">{newPlanRate}%</strong>
+              </div>
+              <div className="modal-rate-presets">
+                {[5, 10, 15, 20, 25].map((pct) => (
+                  <button
+                    key={pct}
+                    type="button"
+                    className={newPlanRate === pct ? "active" : ""}
+                    onClick={() => setNewPlanRate(pct)}
+                  >
+                    {pct}%
+                  </button>
+                ))}
+              </div>
+              <input
+                aria-label="Plan savings percentage"
+                className="modal-range"
+                type="range"
+                min={1}
+                max={50}
+                value={newPlanRate}
+                onChange={(e) => setNewPlanRate(Number(e.target.value))}
+              />
+            </div>
+
+            <div style={{ marginTop: 14 }}>
+              <small
+                style={{
+                  display: "block",
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: "var(--text-secondary)",
+                  marginBottom: 8,
+                }}
+              >
+                Savings currency
+              </small>
+              <div className="chips">
+                {(["USDC", "USDT", "PYUSD"] as const).map((sym) => (
+                  <button
+                    key={sym}
+                    type="button"
+                    className={newPlanCoin === sym ? "active" : ""}
+                    onClick={() => setNewPlanCoin(sym)}
+                  >
+                    <Icon name="check" size={13} />
+                    {sym}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div
+              className="modal-actions"
+              style={{ justifyContent: "space-between", alignItems: "center" }}
+            >
+              <button
+                type="button"
+                className="text-btn"
+                onClick={() => {
+                  setPlanModalOpen(false);
+                  setVisible(true);
+                }}
+              >
+                Use another wallet
+              </button>
+              <div style={{ display: "flex", gap: 8 }}>
+                <Button
+                  variant="secondary"
+                  onClick={() => setPlanModalOpen(false)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  disabled={
+                    planBusy ||
+                    !newPlanTitle.trim() ||
+                    (newPlanMode === "Target" &&
+                      (Number(newPlanTarget) || 0) < 500)
+                  }
+                  onClick={() => void handleCreatePlan()}
+                >
+                  {planBusy ? "Saving…" : "Create Plan"}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Edit Rate & Daily Cap Modal */}
       {rateModalOpen && (

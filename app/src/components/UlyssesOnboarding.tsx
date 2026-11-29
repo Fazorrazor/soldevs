@@ -151,7 +151,7 @@ export function UlyssesOnboarding({
   const vaultPda = publicKey ? deriveVaultPda(publicKey)[0].toBase58() : null;
   const progress = Math.max(8, Math.round((step / 5) * 100));
 
-  const requestFaucet = async (symbol: "USDC" | "USDT") => {
+  const requestFaucet = async (symbol: "USDC" | "USDT" | "SOL") => {
     if (!publicKey) return;
     setFaucetBusy(true);
     try {
@@ -161,16 +161,29 @@ export function UlyssesOnboarding({
         body: JSON.stringify({
           walletAddress: publicKey.toBase58(),
           symbol,
-          amount: 500,
+          amount: symbol === "SOL" ? 0.05 : 500,
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.details || data.error);
-      setStablecoinBalance((prev) => prev + 500);
-      pushToast(
-        `Added 500 Devnet ${symbol}`,
-        `Test ${symbol} confirmed in your wallet. You can continue setup now.`
-      );
+      if (symbol === "SOL") {
+        setSolBalance((prev) => prev + Number(data.gasAddedSol ?? 0.05));
+        pushToast(
+          "Added 0.05 Devnet SOL",
+          "Network fee balance confirmed — you can now create your savings account."
+        );
+      } else {
+        setStablecoinBalance((prev) => prev + 500);
+        if (Number(data.gasAddedSol ?? 0) > 0) {
+          setSolBalance((prev) => prev + Number(data.gasAddedSol));
+        }
+        pushToast(
+          `Added 500 Devnet ${symbol}`,
+          Number(data.gasAddedSol ?? 0) > 0
+            ? `Test ${symbol} + 0.05 SOL for network fees confirmed in your wallet.`
+            : `Test ${symbol} confirmed in your wallet. You can continue setup now.`
+        );
+      }
       void loadWalletInfo(publicKey);
     } catch (err) {
       pushToast(
@@ -186,6 +199,14 @@ export function UlyssesOnboarding({
   const handleInitializeVault = async () => {
     if (!publicKey) {
       setVisible(true);
+      return;
+    }
+    if (solBalance < 0.006) {
+      pushToast(
+        "Small SOL Balance Needed",
+        "Click Add 0.05 Devnet SOL below to cover Solana's one-time account setup fee (~0.004 SOL).",
+        "error"
+      );
       return;
     }
     setBusy(true);
@@ -208,23 +229,26 @@ export function UlyssesOnboarding({
       setInitSignature(sig);
       setHasExistingVault(true);
       pushToast(
-        "Vault deployed on Solana Devnet",
-        `Vault PDA created (${shortAddr(sig)}).`
+        "Savings Account Created",
+        "Your savings account is live and ready to use."
       );
 
-      // Persist optional Target goal to Supabase if configured
-      if (mode === "Target" && Number(targetAmount) > 0) {
-        fetch("/api/goals", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            walletAddress: publicKey.toBase58(),
-            title: goalName || "Savings goal",
-            targetAmountUsd: Number(targetAmount),
-            targetStablecoin: selectedCoin.symbol,
-          }),
-        }).catch(() => {});
-      }
+      // Persist the user's initial savings plan to Supabase
+      fetch("/api/goals", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          walletAddress: publicKey.toBase58(),
+          title:
+            mode === "Target"
+              ? goalName.trim() || "Target Savings"
+              : "Flexible Savings",
+          mode,
+          savingsRatePct: ratePercent,
+          targetAmountUsd: mode === "Target" ? Number(targetAmount) || 500 : 0,
+          targetStablecoin: selectedCoin.symbol,
+        }),
+      }).catch(() => {});
 
       // Automatically enroll the new vault owner wallet in the live Helius Devnet webhook
       fetch("/api/webhooks/helius/register", {
@@ -236,7 +260,7 @@ export function UlyssesOnboarding({
       setStep(5);
     } catch (err) {
       pushToast(
-        "Vault creation failed",
+        "Could not create savings account",
         err instanceof Error ? err.message : String(err),
         "error"
       );
@@ -290,15 +314,17 @@ export function UlyssesOnboarding({
           <b>ULYSSES</b>
         </div>
         <div className="ob-top-actions">
-          <Status tone="green">Solana Devnet</Status>
           {connected && publicKey ? (
             <Button variant="secondary" onClick={() => finishSetup()}>
               Open Dashboard ({shortAddr(publicKey.toBase58())})
             </Button>
           ) : (
-            <Button variant="secondary" onClick={() => setVisible(true)}>
-              Connect Wallet
-            </Button>
+            <>
+              <span className="ob-header-hint">Already have a wallet?</span>
+              <Button variant="secondary" onClick={() => setVisible(true)}>
+                Connect Wallet
+              </Button>
+            </>
           )}
         </div>
       </header>
@@ -579,7 +605,7 @@ export function UlyssesOnboarding({
                     />
                     <div style={{ fontSize: 10, color: "#9b9e9f" }}>
                       <span>1%</span>
-                      <span>50% max onchain</span>
+                      <span>50% max</span>
                     </div>
                   </div>
 
@@ -591,7 +617,7 @@ export function UlyssesOnboarding({
                         color: "var(--text-secondary)",
                       }}
                     >
-                      Target Stablecoin
+                      Savings Currency
                     </span>
                     <div className="chips" style={{ marginTop: 10 }}>
                       {DEVNET_STABLECOINS.map((coin) => (
@@ -604,8 +630,7 @@ export function UlyssesOnboarding({
                           onClick={() => setSelectedCoin(coin)}
                         >
                           <Icon name="check" size={13} />
-                          {coin.symbol} ·{" "}
-                          {coin.isToken2022 ? "Token-2022" : "SPL"}
+                          {coin.symbol}
                         </button>
                       ))}
                     </div>
@@ -620,10 +645,10 @@ export function UlyssesOnboarding({
                       display: "block",
                     }}
                   >
-                    Live Split Preview
+                    Auto-Save Preview
                   </b>
                   <p style={{ marginTop: 12 }}>
-                    When your wallet sends a transaction worth
+                    When your wallet sends a payment worth
                   </p>
                   <strong
                     className="tnum"
@@ -645,10 +670,8 @@ export function UlyssesOnboarding({
                       fontSize: 13,
                     }}
                   >
-                    <span>Auto-saved to Vault</span>
-                    <b className="tnum" style={{ color: "var(--accent)" }}>
-                      +{formatUsd(ratePercent)} {selectedCoin.symbol}
-                    </b>
+                    <span>Recipient receives</span>
+                    <b className="tnum">{formatUsd(100)}</b>
                   </div>
                   <div
                     style={{
@@ -658,9 +681,23 @@ export function UlyssesOnboarding({
                       marginTop: 8,
                     }}
                   >
-                    <span>Sent to recipient</span>
-                    <b className="tnum">{formatUsd(100 - ratePercent)}</b>
+                    <span>Auto-saved from wallet</span>
+                    <b className="tnum" style={{ color: "var(--accent)" }}>
+                      +{formatUsd(ratePercent)} {selectedCoin.symbol}
+                    </b>
                   </div>
+                  <p
+                    style={{
+                      marginTop: 12,
+                      fontSize: 11.5,
+                      lineHeight: 1.45,
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    Your recipient always gets the full amount you send. Ulysses
+                    moves {ratePercent}% separately from your wallet&apos;s{" "}
+                    {selectedCoin.symbol} balance into savings.
+                  </p>
                 </div>
               </div>
 
@@ -719,7 +756,7 @@ export function UlyssesOnboarding({
 
               <div className="two-col" style={{ marginTop: 18, marginBottom: 0 }}>
                 <label className="ulysses-field">
-                  Onchain Daily Spending Cap ({selectedCoin.symbol})
+                  Daily Spending Limit ({selectedCoin.symbol})
                   <input
                     type="number"
                     min="0"
@@ -730,34 +767,57 @@ export function UlyssesOnboarding({
                 </label>
 
                 {mode === "Target" ? (
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-                    <label className="ulysses-field">
-                      Goal Name
-                      <input
-                        placeholder="Enter goal name"
-                        value={goalName}
-                        onChange={(e) => setGoalName(e.target.value)}
-                      />
-                    </label>
-                    <label className="ulysses-field">
-                      Target ({selectedCoin.symbol})
-                      <input
-                        type="number"
-                        min="1"
-                        placeholder="0.00"
-                        value={targetAmount}
-                        onChange={(e) => setTargetAmount(e.target.value)}
-                      />
-                    </label>
+                  <div>
+                    <div
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "1fr 1fr",
+                        gap: 10,
+                      }}
+                    >
+                      <label className="ulysses-field">
+                        Goal Name
+                        <input
+                          placeholder="Enter goal name"
+                          value={goalName}
+                          onChange={(e) => setGoalName(e.target.value)}
+                        />
+                      </label>
+                      <label className="ulysses-field">
+                        Target ({selectedCoin.symbol})
+                        <input
+                          type="number"
+                          min="500"
+                          placeholder="Min 500"
+                          value={targetAmount}
+                          onChange={(e) => setTargetAmount(e.target.value)}
+                        />
+                      </label>
+                    </div>
+                    <small
+                      style={{
+                        display: "block",
+                        marginTop: 6,
+                        fontSize: 11.5,
+                        color:
+                          targetAmount !== "" && Number(targetAmount) < 500
+                            ? "var(--danger)"
+                            : "var(--text-muted)",
+                      }}
+                    >
+                      {targetAmount !== "" && Number(targetAmount) < 500
+                        ? "Target must be at least $500."
+                        : "Minimum target amount is $500."}
+                    </small>
                   </div>
                 ) : (
                   <div className="notice success-notice" style={{ marginTop: 14 }}>
                     <Icon name="shield" />
                     <div>
-                      <b>Emergency Pause Included</b>
+                      <b>Instant Pause Included</b>
                       <p>
-                        You can freeze all vault outflows in 1 click anytime from
-                        Savings Rules.
+                        You can pause savings and withdrawals in 1 click anytime
+                        from Savings Rules.
                       </p>
                     </div>
                   </div>
@@ -768,8 +828,15 @@ export function UlyssesOnboarding({
                 <Button variant="secondary" icon="back" onClick={() => setStep(2)}>
                   Back
                 </Button>
-                <Button icon="forward" onClick={() => setStep(4)}>
-                  Review &amp; Deploy Vault
+                <Button
+                  icon="forward"
+                  disabled={
+                    mode === "Target" &&
+                    (!goalName.trim() || (Number(targetAmount) || 0) < 500)
+                  }
+                  onClick={() => setStep(4)}
+                >
+                  Review &amp; Create Account
                 </Button>
               </div>
             </div>
@@ -779,32 +846,28 @@ export function UlyssesOnboarding({
         {step === 4 && (
           <section className="ob-shell">
             <div className="ob-heading">
-              <h1>Create your onchain vault</h1>
+              <h1>Create your savings account</h1>
               <p>
-                Sign one transaction to deploy your personal{" "}
-                <code>VaultConfig</code> PDA on Solana Devnet.
+                Review your rules and approve once in your wallet to activate
+                your personal savings account.
               </p>
             </div>
             <div className="ob-card">
               <dl className="info-list">
                 <div>
-                  <dt>Owner wallet</dt>
+                  <dt>Connected wallet</dt>
                   <dd>{shortAddr(publicKey?.toBase58())}</dd>
-                </div>
-                <div>
-                  <dt>Vault PDA</dt>
-                  <dd>{shortAddr(vaultPda)}</dd>
                 </div>
                 <div>
                   <dt>Savings percentage</dt>
                   <dd>{ratePercent}% per transaction</dd>
                 </div>
                 <div>
-                  <dt>Target stablecoin</dt>
+                  <dt>Savings currency</dt>
                   <dd>{selectedCoin.symbol}</dd>
                 </div>
                 <div>
-                  <dt>Daily firewall cap</dt>
+                  <dt>Daily spending limit</dt>
                   <dd>
                     {Number(dailyCap) > 0
                       ? `$${dailyCap} ${selectedCoin.symbol}`
@@ -812,7 +875,7 @@ export function UlyssesOnboarding({
                   </dd>
                 </div>
                 <div>
-                  <dt>Mode</dt>
+                  <dt>Savings plan</dt>
                   <dd className="tnum">
                     {mode} Savings
                     {mode === "Target"
@@ -820,18 +883,45 @@ export function UlyssesOnboarding({
                       : ""}
                   </dd>
                 </div>
+                <div>
+                  <dt>One-time network fee</dt>
+                  <dd className="tnum">~0.004 SOL (refundable rent)</dd>
+                </div>
               </dl>
 
-              <div className="notice">
-                <Icon name="shield" />
-                <div>
-                  <b>Wallet approval required</b>
-                  <p>
-                    This calls <code>initialize_vault</code> on your deployed
-                    Solana Devnet Rust program.
-                  </p>
+              {solBalance < 0.006 ? (
+                <div className="notice error-notice" style={{ alignItems: "center" }}>
+                  <Icon name="shield" />
+                  <div style={{ flex: 1 }}>
+                    <b>Small SOL balance needed for network fee</b>
+                    <p>
+                      Solana charges a tiny one-time refundable fee (~0.004 SOL)
+                      to create your savings account. Your {selectedCoin.symbol}{" "}
+                      is not touched. Add free test SOL below to continue.
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    disabled={faucetBusy}
+                    onClick={() => requestFaucet("SOL")}
+                  >
+                    {faucetBusy ? "Adding…" : "Add 0.05 Devnet SOL"}
+                  </Button>
                 </div>
-              </div>
+              ) : (
+                <div className="notice">
+                  <Icon name="shield" />
+                  <div>
+                    <b>Why Phantom asks for approval</b>
+                    <p>
+                      Creating your private savings account requires a tiny
+                      one-time Solana network deposit (~0.004 SOL). None of your{" "}
+                      {selectedCoin.symbol} or savings are taken — your keys
+                      always stay in your wallet.
+                    </p>
+                  </div>
+                </div>
+              )}
 
               <div className="ob-actions">
                 <Button variant="secondary" icon="back" onClick={() => setStep(3)}>
@@ -839,10 +929,10 @@ export function UlyssesOnboarding({
                 </Button>
                 <Button
                   icon="vault"
-                  disabled={busy}
+                  disabled={busy || solBalance < 0.006}
                   onClick={handleInitializeVault}
                 >
-                  {busy ? "Confirming on Devnet…" : "Sign & Create Vault"}
+                  {busy ? "Creating Account…" : "Approve & Create Account"}
                 </Button>
               </div>
             </div>
@@ -852,19 +942,20 @@ export function UlyssesOnboarding({
         {step === 5 && (
           <section className="ob-shell">
             <div className="ob-heading">
-              <h1>Your savings vault is live!</h1>
+              <h1>Your savings account is live!</h1>
               <p>
-                Optionally approve a capped SPL Token delegate allowance so
-                external wallet transactions can auto-sweep into your vault.
+                Approve a capped auto-save allowance so outgoing wallet
+                transactions save automatically in the background. You can add
+                more savings plans anytime in My Savings.
               </p>
             </div>
             <div className="ob-card">
               <div className="notice success-notice" style={{ marginTop: 0 }}>
                 <Icon name="check" />
                 <div>
-                  <b>Vault Confirmed on Solana Devnet</b>
+                  <b>Savings Account Ready</b>
                   <p>
-                    PDA: <code>{shortAddr(vaultPda)}</code>{" "}
+                    Account: <code>{shortAddr(vaultPda)}</code>{" "}
                     {initSignature && (
                       <>
                         ·{" "}
@@ -874,7 +965,7 @@ export function UlyssesOnboarding({
                           rel="noreferrer"
                           style={{ textDecoration: "underline" }}
                         >
-                          View Tx on Explorer
+                          View on Explorer
                         </a>
                       </>
                     )}
@@ -885,11 +976,11 @@ export function UlyssesOnboarding({
               <div className="notice">
                 <Icon name="spark" />
                 <div style={{ flex: 1 }}>
-                  <b>Enable Automatic External-Tx Sweeps (SPL Delegation)</b>
+                  <b>Enable Automatic Background Savings</b>
                   <p>
-                    Grants your own Vault PDA a capped 1,000 {selectedCoin.symbol}{" "}
-                    allowance so detected outgoing transactions auto-save without
-                    popups. Revocable in 1 click anytime.
+                    Approves a capped $1,000 {selectedCoin.symbol} allowance so
+                    your wallet saves automatically without popups. You can
+                    revoke it in 1 click anytime.
                   </p>
                 </div>
                 <Button
@@ -898,10 +989,10 @@ export function UlyssesOnboarding({
                   onClick={handleApproveDelegation}
                 >
                   {delegateSignature
-                    ? "Delegation Active"
+                    ? "Auto-Save Enabled"
                     : busy
                       ? "Approving…"
-                      : "Approve 1,000 Cap"}
+                      : "Approve $1,000 Limit"}
                 </Button>
               </div>
 

@@ -80,7 +80,7 @@ export function UlyssesApp() {
         } catch {
           // Ignore storage errors
         }
-        setOnboardingStep(1);
+        setOnboardingStep(0);
         setView("onboarding");
         return;
       }
@@ -123,8 +123,8 @@ export function UlyssesApp() {
     } catch {
       // Ignore storage errors
     }
-    // Switch UI immediately so user never stays stuck on the dashboard
-    setOnboardingStep(1);
+    // Switch UI immediately back to the welcome screen (Get started / Connect Wallet)
+    setOnboardingStep(0);
     setView("onboarding");
     try {
       await disconnect();
