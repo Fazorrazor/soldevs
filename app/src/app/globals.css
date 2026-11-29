@@ -214,16 +214,17 @@ body:has(.app-shell) {
 }
 
 .brand {
-  position: relative;
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   height: 36px;
-  padding: 0 8px;
+  padding: 0 6px;
   letter-spacing: 0.09em;
   font-size: 14px;
   font-weight: 700;
   color: var(--text-primary);
-  overflow: hidden;
+  transition: padding 340ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .brand-identity {
@@ -232,10 +233,17 @@ body:has(.app-shell) {
   min-width: 0;
   white-space: nowrap;
   height: 36px;
+  padding-left: 4px;
+}
+
+.brand-identity .brandmark {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
 }
 
 .brand-identity b {
-  margin-left: 10px;
+  margin-left: 12px;
   max-width: 120px;
   overflow: hidden;
   opacity: 1;
@@ -248,9 +256,6 @@ body:has(.app-shell) {
 }
 
 .sidebar-toggle {
-  position: absolute;
-  right: 4px;
-  top: 3px;
   width: 30px;
   height: 30px;
   flex: 0 0 30px;
@@ -510,15 +515,38 @@ body:has(.app-shell) {
   text-overflow: ellipsis;
 }
 
-.profile {
-  width: 100%;
-  border: 1px solid transparent;
-  background: transparent;
-  text-align: left;
-  border-radius: 10px;
+.wallet-dock {
   display: flex;
   align-items: center;
+  gap: 2px;
   padding: 5px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 13px;
+  box-shadow: var(--shadow-xs);
+  overflow: hidden;
+  transition:
+    border-color 160ms var(--ease-out),
+    box-shadow 160ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .wallet-dock:hover {
+    border-color: var(--border-strong);
+    box-shadow: 0 2px 10px rgba(17, 22, 24, 0.055);
+  }
+}
+
+.wallet-dock-main {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  border-radius: 9px;
+  padding: 4px 6px 4px 4px;
+  display: flex;
+  align-items: center;
+  text-align: left;
   overflow: hidden;
   transition:
     background-color 150ms var(--ease-out),
@@ -526,38 +554,146 @@ body:has(.app-shell) {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .profile:hover {
-    background: rgba(17, 22, 24, 0.045);
+  .wallet-dock-main:hover {
+    background: var(--bg-surface-hover);
   }
 }
 
-.profile > span {
-  width: 32px;
-  height: 32px;
-  flex: 0 0 32px;
+.wallet-dock-icon {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
   border-radius: 9px;
+  background: var(--bg-surface-muted);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
   display: grid;
   place-items: center;
-  background: var(--bg-ink);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 700;
-  font-family: var(--font-mono);
 }
 
-.profile svg {
-  margin-left: auto;
-  flex: 0 0 14px;
+.wallet-dock-icon img {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  display: block;
+  object-fit: contain;
+}
+
+.wallet-dock-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--success);
+  border: 2px solid var(--bg-surface);
+}
+
+.wallet-dock-meta {
+  min-width: 0;
+  flex: 1;
+  margin-left: 10px;
+  max-width: 130px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  overflow: hidden;
+  opacity: 1;
+  transform: translateX(0);
+  transition:
+    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1) 50ms,
+    max-width 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin-left 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1) 30ms;
+}
+
+.wallet-dock-meta b {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wallet-dock-meta small {
+  font-size: 11px;
+  line-height: 1.25;
   color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.wallet-dock-switcher {
+  margin-left: auto;
+  padding-left: 4px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  color: var(--text-muted);
+  opacity: 0.8;
+  max-width: 20px;
+  overflow: hidden;
+  transition:
+    color 150ms var(--ease-out),
+    opacity 160ms var(--ease-out) 60ms,
+    max-width 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    padding-left 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.wallet-dock-main:hover .wallet-dock-switcher {
+  color: var(--text-primary);
+  opacity: 1;
+}
+
+.wallet-dock-copy {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
   opacity: 1;
   transition:
-    opacity 160ms var(--ease-out) 60ms,
-    max-width 240ms cubic-bezier(0.22, 1, 0.36, 1);
+    background-color 150ms var(--ease-out),
+    color 150ms var(--ease-out),
+    opacity 160ms var(--ease-out) 50ms,
+    width 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    flex-basis 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.wallet-dock-copy.copied {
+  color: var(--success);
+  background: var(--success-bg);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .wallet-dock-copy:hover {
+    background: var(--bg-surface-muted);
+    color: var(--text-primary);
+  }
+  .wallet-dock-copy.copied:hover {
+    background: var(--success-bg);
+    color: var(--success);
+  }
 }
 
 .sidebar.collapsed {
-  width: 88px;
-  flex-basis: 88px;
+  width: 104px;
+  flex-basis: 104px;
+}
+
+.sidebar.collapsed .brand {
+  padding: 0 2px;
 }
 
 .sidebar.collapsed .brand-identity b {
@@ -570,13 +706,16 @@ body:has(.app-shell) {
 }
 
 .sidebar.collapsed nav button {
-  padding-left: 21px;
-  padding-right: 21px;
+  padding-left: 30px;
+  padding-right: 30px;
 }
 
-.sidebar.collapsed .profile {
-  padding-left: 14px;
-  padding-right: 14px;
+.sidebar.collapsed .wallet-dock {
+  gap: 0;
+}
+
+.sidebar.collapsed .wallet-dock-main {
+  padding: 4px 15px;
 }
 
 .sidebar.collapsed nav {
@@ -594,7 +733,7 @@ body:has(.app-shell) {
 
 .sidebar.collapsed nav button span,
 .sidebar.collapsed .monitor div,
-.sidebar.collapsed .profile div {
+.sidebar.collapsed .wallet-dock-meta {
   opacity: 0;
   max-width: 0;
   margin-left: 0;
@@ -613,9 +752,19 @@ body:has(.app-shell) {
   transition-delay: 0ms;
 }
 
-.sidebar.collapsed .profile svg {
+.sidebar.collapsed .wallet-dock-switcher {
   opacity: 0;
   max-width: 0;
+  padding-left: 0;
+  pointer-events: none;
+  transition-delay: 0ms;
+}
+
+.sidebar.collapsed .wallet-dock-copy {
+  opacity: 0;
+  width: 0;
+  flex-basis: 0;
+  border-width: 0;
   pointer-events: none;
   transition-delay: 0ms;
 }

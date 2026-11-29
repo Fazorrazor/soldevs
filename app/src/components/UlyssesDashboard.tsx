@@ -300,6 +300,7 @@ export function UlyssesDashboard({
     "all"
   );
   const [copiedSig, setCopiedSig] = useState(false);
+  const [copiedSidebarAddr, setCopiedSidebarAddr] = useState(false);
 
   // Live onchain state
   const [summary, setSummary] = useState<VaultSummary | null>(null);
@@ -2059,6 +2060,7 @@ export function UlyssesDashboard({
             type="button"
             className="sidebar-toggle"
             onClick={() => setCollapsed((c) => !c)}
+            onMouseUp={(e) => e.currentTarget.blur()}
             aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
             title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
           >
@@ -2096,20 +2098,62 @@ export function UlyssesDashboard({
         </nav>
 
         <div className="sidebar-bottom">
-          <button
-            type="button"
-            className="profile"
-            onClick={() => setVisible(true)}
-            aria-label="Switch connected wallet"
-            title="Switch wallet"
-          >
-            <span>{publicKey ? publicKey.toBase58().slice(0, 2) : "SD"}</span>
-            <div>
-              <b>{wallet?.adapter.name ?? "Solana Wallet"}</b>
-              <small className="mono">{shortAddr(publicKey?.toBase58())}</small>
-            </div>
-            <Icon name="chevron" size={14} />
-          </button>
+          <div className="wallet-dock">
+            <button
+              type="button"
+              className="wallet-dock-main"
+              onClick={() => setVisible(true)}
+              aria-label="Switch connected wallet"
+              title={
+                collapsed
+                  ? `${wallet?.adapter.name ?? "Wallet"} (${shortAddr(publicKey?.toBase58())}) — Switch wallet`
+                  : "Switch wallet"
+              }
+            >
+              <span className="wallet-dock-icon">
+                {wallet?.adapter.icon ? (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    src={wallet.adapter.icon}
+                    alt={wallet.adapter.name}
+                    width={20}
+                    height={20}
+                  />
+                ) : (
+                  <Icon name="wallet" size={16} />
+                )}
+                {connected && (
+                  <i className="wallet-dock-dot" aria-hidden="true" />
+                )}
+              </span>
+              <div className="wallet-dock-meta">
+                <b>{wallet?.adapter.name ?? "Solana Wallet"}</b>
+                <small className="mono">
+                  {shortAddr(publicKey?.toBase58())}
+                </small>
+              </div>
+              <span className="wallet-dock-switcher" aria-hidden="true">
+                <Icon name="chevrons" size={14} />
+              </span>
+            </button>
+            {publicKey && (
+              <button
+                type="button"
+                className={`wallet-dock-copy ${copiedSidebarAddr ? "copied" : ""}`}
+                aria-label={
+                  copiedSidebarAddr ? "Address copied" : "Copy wallet address"
+                }
+                title={copiedSidebarAddr ? "Copied" : "Copy address"}
+                onClick={() => {
+                  navigator.clipboard.writeText(publicKey.toBase58());
+                  setCopiedSidebarAddr(true);
+                  window.setTimeout(() => setCopiedSidebarAddr(false), 1600);
+                }}
+              >
+                <Icon name={copiedSidebarAddr ? "check" : "copy"} size={13} />
+              </button>
+            )}
+          </div>
         </div>
       </aside>
 
