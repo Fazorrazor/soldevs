@@ -1,12 +1,48 @@
-# SolDevs — Auto-Save Stablecoin Vault & Onchain Firewall
+![Ulysses by SolDevs Banner](assets/ulysses-banner.png)
+
+# Ulysses by SolDevs — Auto-Save Stablecoin Vault on Solana
 
 Open-source Solana Buildstation application built by the **SolDevs** team (`app/` Next.js 15 / TypeScript + `programs/autosave_vault/` Solana Anchor).
 
+## Demo
+
+- **Live App:** https://soldevs-three.vercel.app
+- **Demo Video (YouTube):** https://youtu.be/Jc-vxZe0teU
+- **Solana Devnet Program:** [`AztvYF6USKq5grBqgyaLZkHX4AKYvvsHUtyeuHC6fn7m`](https://explorer.solana.com/address/AztvYF6USKq5grBqgyaLZkHX4AKYvvsHUtyeuHC6fn7m?cluster=devnet)
+
 ## What It Does
 
-1. **Connect Wallet & Set Rules:** Users connect their Solana wallet, choose a predefined **savings percentage per transaction** (e.g., `5%`), pick their **preferred stablecoin** (`USDC`, `USDT`, or Token-2022 `PYUSD`), and configure onchain firewall guardrails (daily spending cap, recipient allowlist, and emergency pause).
-2. **Automatic Per-Transaction Savings & Stablecoin Vault:** Outgoing transfers can be executed atomically via `split_send` (or detected via Helius webhooks and routed via delegated `auto_sweep` with `ProcessedTx` PDA replay protection) so the saved percentage is locked into the user's Vault PDA.
-3. **Plain-English AI Coach & Pre-Sign Simulation:** Simulates transactions before signing (`/api/simulate`) and explains balances, savings progress, and firewall alerts in plain English (`/api/coach`).
+1. **Connect Wallet & Set Rules:** Users connect their Solana wallet (Phantom, Solflare, Backpack, or Mobile Wallet Adapter), choose a predefined **savings percentage per transaction** (1%–50%), pick their **preferred stablecoin** (`USDC`, `USDT`, or Token-2022 `PYUSD`), create Flexible or Target (`$500+`) savings plans, and configure daily spending limits, saved recipients, and instant pause.
+2. **Automatic Per-Transaction Savings & Stablecoin Vault:** Outgoing transfers execute atomically via `split_send` (or automatically detect external SOL/token transfers and sweep the savings percentage via delegated `auto_sweep` with `ProcessedTx` PDA replay protection and live Jupiter SOL/USD pricing) so savings accrue directly in the user's non-custodial Vault PDA.
+3. **Plain-English AI Coach & Pre-Sign Simulation:** Simulates transactions before signing (`/api/simulate`) and explains balances, savings progress, and daily limit alerts in plain English (`/api/coach`).
+
+## Screenshots
+
+### Landing & Guided Onboarding
+![Ulysses Landing Page](assets/screenshots/landing-desktop.png)
+
+### Vault Overview & Interactive 12-Week Projection
+![Ulysses Dashboard Overview](assets/screenshots/dashboard-overview.png)
+
+### Send & Save (USDC & SOL Live Split Breakdown)
+![Ulysses Send and Save](assets/screenshots/send-and-save.png)
+
+### Savings Rules, Auto-Save Allowance & Saved Recipients
+![Ulysses Savings Rules](assets/screenshots/savings-rules.png)
+
+### Responsive Mobile Experience (iOS & Android)
+<table>
+  <tr>
+    <td align="center">
+      <img src="assets/screenshots/mobile-overview.png" alt="Ulysses Mobile Overview" width="320" /><br />
+      <sub><b>Mobile Overview &amp; Bottom Tab Bar</b></sub>
+    </td>
+    <td align="center">
+      <img src="assets/screenshots/mobile-send.png" alt="Ulysses Mobile Send and Save" width="320" /><br />
+      <sub><b>Mobile Send &amp; Save Split Preview</b></sub>
+    </td>
+  </tr>
+</table>
 
 ## Solana Deployment (Devnet)
 
@@ -56,11 +92,6 @@ cp .env.example .env.local
 pnpm install
 pnpm dev
 ```
-
-## Demo
-
-- **Live Demo Link:** https://soldevs-three.vercel.app
-- **Demo Video (< 3 mins):** *(Add video URL)*
 
 ---
 
