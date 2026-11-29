@@ -4046,6 +4046,378 @@ body:has(.app-shell) {
 }
 
 /* ============================================================================
+   SCROLL LOCK, HEADER TX TOOLS, DISJOINT NOTIFICATIONS & EXPANDED CHART MODAL
+   ============================================================================ */
+
+#dashboard-workspace.scroll-locked {
+  overflow-y: hidden;
+  overscroll-behavior-y: none;
+}
+
+.app-shell > .main > header.header-with-tx-tools {
+  gap: 14px;
+}
+
+.header-tx-tools {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.header-search {
+  height: 34px;
+  flex: 1;
+  min-width: 180px;
+  max-width: 280px;
+  border-color: var(--border-subtle);
+  background: var(--bg-surface);
+}
+
+.header-search input {
+  font-size: 12.5px;
+}
+
+/* Disjoint Notification Cards */
+.notice-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.notice-card {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 16px 18px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xs);
+  animation: ulysses-row-enter 200ms var(--ease-out) both;
+  transition:
+    border-color 160ms var(--ease-out),
+    box-shadow 160ms var(--ease-out),
+    transform 160ms var(--ease-out);
+}
+
+.notice-card:nth-child(2) {
+  animation-delay: 28ms;
+}
+.notice-card:nth-child(3) {
+  animation-delay: 56ms;
+}
+.notice-card:nth-child(4) {
+  animation-delay: 84ms;
+}
+.notice-card:nth-child(n + 5) {
+  animation-delay: 112ms;
+}
+
+.notice-card.unread {
+  border-color: var(--accent-border);
+  background: linear-gradient(90deg, var(--accent-soft) 0%, var(--bg-surface) 42%);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .notice-card:hover {
+    border-color: var(--border-strong);
+    box-shadow: var(--shadow-sm);
+    transform: translateY(-1px);
+  }
+}
+
+.notice-card-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.notice-card-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.notice-card-top b {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.notice-card-top small {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.notice-card-body p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+/* Savings Balance Expand Control */
+.chart-head-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.chart-expand-btn {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  display: grid;
+  place-items: center;
+  transition:
+    background-color 150ms var(--ease-out),
+    border-color 150ms var(--ease-out),
+    color 150ms var(--ease-out),
+    transform 120ms var(--ease-out);
+}
+
+.chart-expand-btn:active {
+  transform: scale(0.94);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .chart-expand-btn:hover {
+    background: var(--bg-surface-muted);
+    border-color: var(--border-strong);
+    color: var(--text-primary);
+  }
+}
+
+/* Expanded High-Frame-Rate Fluid Savings Chart Modal */
+.chart-modal-backdrop {
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.chart-modal {
+  max-width: 920px;
+  width: min(920px, calc(100vw - 32px));
+  padding: 26px 28px 24px;
+  border-radius: 22px;
+  animation: ulysses-modal-enter 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes ulysses-modal-enter {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.chart-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding-right: 40px;
+  flex-wrap: wrap;
+}
+
+.chart-modal-eyebrow {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+
+.chart-modal-head h2 {
+  font-size: 1.35rem;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  color: var(--text-primary);
+}
+
+.chart-modal-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.chart-modal-readout-row {
+  margin-top: 18px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.chart-modal-readout {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.chart-modal-readout strong {
+  font-size: 2.25rem;
+  font-weight: 600;
+  line-height: 1.05;
+  letter-spacing: -0.04em;
+  color: var(--text-primary);
+}
+
+.chart-modal-readout strong em {
+  font-style: normal;
+  font-size: 0.95rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  letter-spacing: 0;
+}
+
+.chart-modal-readout span {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--success);
+}
+
+.chart-modal-readout span.muted-delta {
+  color: var(--text-muted);
+}
+
+.chart-modal-surface {
+  margin-top: 18px;
+  padding: 20px 20px 14px;
+  border-radius: 16px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+}
+
+.chart-modal-shell {
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+}
+
+.chart-modal-ylabels {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 18px 0 36px;
+  font-size: 11px;
+  color: var(--text-muted);
+  text-align: right;
+  min-width: 44px;
+  user-select: none;
+}
+
+.chart-modal-stage {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.chart-modal-canvas {
+  position: relative;
+  height: 320px;
+  width: 100%;
+  touch-action: none;
+  cursor: crosshair;
+  user-select: none;
+}
+
+.chart-modal-canvas svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+}
+
+.chart-modal-tip {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 6;
+  pointer-events: none;
+  will-change: transform;
+  background: rgba(17, 22, 24, 0.94);
+  backdrop-filter: blur(8px);
+  color: #fff;
+  padding: 8px 12px;
+  border-radius: 10px;
+  box-shadow: 0 12px 28px rgba(17, 22, 24, 0.24);
+  white-space: nowrap;
+}
+
+.chart-modal-tip span {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.chart-modal-xlabels {
+  margin-top: 8px;
+  padding: 0 14px;
+  display: flex;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.chart-modal-xlabels span {
+  transition: color 140ms var(--ease-out);
+}
+
+.chart-modal-xlabels span.active {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.chart-modal-stats {
+  margin-top: 16px;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+
+.chart-modal-stats > div {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.chart-modal-stats span {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.chart-modal-stats b {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+/* ============================================================================
    RESPONSIVE BREAKPOINTS & REDUCED MOTION
    ============================================================================ */
 
@@ -4059,6 +4431,24 @@ body:has(.app-shell) {
   .send-layout,
   .quickstart-steps {
     grid-template-columns: 1fr;
+  }
+  .app-shell > .main > header.header-with-tx-tools {
+    height: auto;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    padding-top: 12px;
+    padding-bottom: 12px;
+    row-gap: 10px;
+  }
+  .header-tx-tools {
+    order: 3;
+    flex: 1 0 100%;
+    justify-content: space-between;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-subtle);
+  }
+  .header-search {
+    max-width: 340px;
   }
 }
 
@@ -4076,6 +4466,42 @@ body:has(.app-shell) {
     height: calc(60px + env(safe-area-inset-top, 0px));
     flex: 0 0 calc(60px + env(safe-area-inset-top, 0px));
     gap: 10px;
+  }
+
+  .app-shell > .main > header.header-with-tx-tools {
+    height: auto;
+    flex: 0 0 auto;
+    padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 10px;
+  }
+
+  .header-tx-tools {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .header-search {
+    max-width: none;
+    width: 100%;
+    height: 42px;
+  }
+
+  .chart-expand-btn {
+    width: 38px;
+    height: 38px;
+    flex: 0 0 38px;
+  }
+
+  .chart-modal {
+    padding: 20px 18px calc(22px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .chart-modal-canvas {
+    height: 240px;
+  }
+
+  .chart-modal-stats {
+    grid-template-columns: repeat(2, 1fr);
   }
 
   .header-left {

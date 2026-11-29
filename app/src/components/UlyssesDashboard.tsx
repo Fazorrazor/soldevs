@@ -43,6 +43,7 @@ import {
   shortAddr,
 } from "./UlyssesIcons";
 import type { SavingsMode } from "./UlyssesOnboarding";
+import { ExpandedSavingsChartModal } from "./ExpandedSavingsChartModal";
 
 type Page =
   | "Overview"
@@ -228,6 +229,9 @@ export function UlyssesDashboard({
   const [page, setPage] = useState<Page>("Overview");
   const pageHydratedRef = useRef(false);
   const workspaceRef = useRef<HTMLElement | null>(null);
+  const pageStageRef = useRef<HTMLDivElement | null>(null);
+  const [scrollLocked, setScrollLocked] = useState(false);
+  const [chartModalOpen, setChartModalOpen] = useState(false);
 
   // Restore and persist active dashboard tab across refreshes
   useEffect(() => {
@@ -370,7 +374,8 @@ export function UlyssesDashboard({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        if (planModalOpen) setPlanModalOpen(false);
+        if (chartModalOpen) setChartModalOpen(false);
+        else if (planModalOpen) setPlanModalOpen(false);
         else if (rateModalOpen) setRateModalOpen(false);
         else if (selectedTx) setSelectedTx(null);
         else if (mobileOpen) setMobileOpen(false);
@@ -378,7 +383,7 @@ export function UlyssesDashboard({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [planModalOpen, rateModalOpen, selectedTx, mobileOpen]);
+  }, [chartModalOpen, planModalOpen, rateModalOpen, selectedTx, mobileOpen]);
 
   const pushToast = useCallback(
     (
@@ -836,84 +841,63 @@ export function UlyssesDashboard({
     void syncExternalSweeps();
   }, [refreshOnchainState, syncExternalSweeps]);
 
-  // Real-time Solana WebSocket listeners + silent SWR polling for external wallet & webhook updates
-  const vaultAddrKey = summary?.vault?.address.toBase58() ?? "";
-  const vaultAtaKey = summary?.vaultTokenAccount?.toBase58() ?? "";
-
+  // Silent HTTP polling + focus/visibility sync (avoids flaky Devnet WebSocket errors)
   useEffect(() => {
     if (!publicKey) return;
 
-    let debounceTimer: number | null = null;
-    const triggerLiveSync = () => {
-      if (debounceTimer) window.clearTimeout(debounceTimer);
-      debounceTimer = window.setTimeout(() => {
-        void refreshOnchainState({ silent: true });
-        void syncExternalSweeps();
-        scheduleBackgroundReconcile([3500]);
-      }, 450);
-    };
-
-    const subIds: number[] = [];
-    try {
-      subIds.push(
-        connection.onAccountChange(publicKey, triggerLiveSync, "confirmed")
-      );
-      if (vaultAddrKey) {
-        subIds.push(
-          connection.onAccountChange(
-            new PublicKey(vaultAddrKey),
-            triggerLiveSync,
-            "confirmed"
-          )
-        );
-      }
-      if (vaultAtaKey) {
-        subIds.push(
-          connection.onAccountChange(
-            new PublicKey(vaultAtaKey),
-            triggerLiveSync,
-            "confirmed"
-          )
-        );
-      }
-    } catch {
-      // Ignore WebSocket subscription errors; polling fallback still runs
-    }
-
-    const onFocusOrVisible = () => {
+    const syncNow = () => {
       if (document.visibilityState === "visible") {
         void refreshOnchainState({ silent: true });
         void syncExternalSweeps();
       }
     };
-    window.addEventListener("focus", onFocusOrVisible);
-    document.addEventListener("visibilitychange", onFocusOrVisible);
 
-    const pollId = window.setInterval(() => {
-      if (document.visibilityState === "visible") {
-        void refreshOnchainState({ silent: true });
-        void syncExternalSweeps();
-      }
-    }, 10_000);
+    window.addEventListener("focus", syncNow);
+    document.addEventListener("visibilitychange", syncNow);
+
+    const pollId = window.setInterval(syncNow, 6_000);
 
     return () => {
-      if (debounceTimer) window.clearTimeout(debounceTimer);
-      window.removeEventListener("focus", onFocusOrVisible);
-      document.removeEventListener("visibilitychange", onFocusOrVisible);
+      window.removeEventListener("focus", syncNow);
+      document.removeEventListener("visibilitychange", syncNow);
       window.clearInterval(pollId);
-      for (const id of subIds) {
-        connection.removeAccountChangeListener(id).catch(() => {});
-      }
     };
-  }, [
-    connection,
-    publicKey,
-    vaultAddrKey,
-    vaultAtaKey,
-    refreshOnchainState,
-    syncExternalSweeps,
-    scheduleBackgroundReconcile,
-  ]);
+  }, [publicKey, refreshOnchainState, syncExternalSweeps]);
+
+  // Dynamic scroll lock: disable scroll when active page content fits cleanly within the viewport
+  useEffect(() => {
+    const ws = workspaceRef.current;
+    if (!ws) return;
+
+    const checkScrollNeed = () => {
+      const fits = ws.scrollHeight <= ws.clientHeight + 2;
+      setScrollLocked(fits);
+    };
+
+    checkScrollNeed();
+    const rafId = window.requestAnimationFrame(checkScrollNeed);
+
+    const ro =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(checkScrollNeed)
+        : null;
+    ro?.observe(ws);
+    if (pageStageRef.current) ro?.observe(pageStageRef.current);
+
+    const mo =
+      typeof MutationObserver !== "undefined"
+        ? new MutationObserver(checkScrollNeed)
+        : null;
+    mo?.observe(ws, { childList: true, subtree: true });
+
+    window.addEventListener("resize", checkScrollNeed);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      mo?.disconnect();
+      window.removeEventListener("resize", checkScrollNeed);
+    };
+  }, [page]);
 
   const activeCoin: StablecoinOption = useMemo(() => {
     const mintStr = summary?.vault?.targetStablecoinMint.toBase58();
@@ -2166,7 +2150,11 @@ export function UlyssesDashboard({
       </aside>
 
       <div className="main">
-        <header>
+        <header
+          className={
+            page === "Transactions" ? "header-with-tx-tools" : undefined
+          }
+        >
           <div className="header-left">
             <button
               type="button"
@@ -2186,6 +2174,47 @@ export function UlyssesDashboard({
               <b>{page}</b>
             </div>
           </div>
+
+          {page === "Transactions" && (
+            <div className="header-tx-tools">
+              <label className="search header-search">
+                <Icon name="search" size={14} />
+                <input
+                  type="search"
+                  aria-label="Search transactions by signature or status"
+                  spellCheck={false}
+                  autoComplete="off"
+                  placeholder="Filter by signature or date…"
+                  value={txQuery}
+                  onChange={(e) => setTxQuery(e.target.value)}
+                />
+              </label>
+              <div
+                className="filter-tabs"
+                role="tablist"
+                aria-label="Filter transactions"
+              >
+                {(
+                  [
+                    ["all", `All (${onchainActivity.length})`],
+                    ["confirmed", `Completed (${confirmedCount})`],
+                    ["failed", `Failed (${failedCount})`],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    role="tab"
+                    aria-selected={txFilter === id}
+                    className={txFilter === id ? "active" : ""}
+                    onClick={() => setTxFilter(id)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div key={page} className="header-actions">
             {(!connected || !publicKey) && (
@@ -2260,7 +2289,12 @@ export function UlyssesDashboard({
           </div>
         </header>
 
-        <main id="dashboard-workspace" ref={workspaceRef} tabIndex={-1}>
+        <main
+          id="dashboard-workspace"
+          ref={workspaceRef}
+          className={scrollLocked ? "scroll-locked" : undefined}
+          tabIndex={-1}
+        >
           {isPaused && (
             <div className="paused-banner" role="alert">
               <div>
@@ -2294,7 +2328,7 @@ export function UlyssesDashboard({
             </div>
           )}
 
-          <div key={page} className="page-stage">
+          <div ref={pageStageRef} key={page} className="page-stage">
           {/* 1. OVERVIEW */}
           {page === "Overview" && (
             <>
@@ -2435,34 +2469,45 @@ export function UlyssesDashboard({
                           : "Estimated balance based on your current savings rate"}
                       </p>
                     </div>
-                    <div
-                      className="tabs"
-                      role="tablist"
-                      aria-label="Chart mode"
-                    >
+                    <div className="chart-head-controls">
+                      <div
+                        className="tabs"
+                        role="tablist"
+                        aria-label="Chart mode"
+                      >
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={chartMode === "live"}
+                          className={chartMode === "live" ? "active" : ""}
+                          onClick={() => {
+                            setChartMode("live");
+                            setHoveredPointIdx(null);
+                          }}
+                        >
+                          Live Vault
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={chartMode === "projected"}
+                          className={chartMode === "projected" ? "active" : ""}
+                          onClick={() => {
+                            setChartMode("projected");
+                            setHoveredPointIdx(null);
+                          }}
+                        >
+                          12-Wk Projection
+                        </button>
+                      </div>
                       <button
                         type="button"
-                        role="tab"
-                        aria-selected={chartMode === "live"}
-                        className={chartMode === "live" ? "active" : ""}
-                        onClick={() => {
-                          setChartMode("live");
-                          setHoveredPointIdx(null);
-                        }}
+                        className="chart-expand-btn"
+                        aria-label="Expand savings chart"
+                        title="Expand chart"
+                        onClick={() => setChartModalOpen(true)}
                       >
-                        Live Vault
-                      </button>
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={chartMode === "projected"}
-                        className={chartMode === "projected" ? "active" : ""}
-                        onClick={() => {
-                          setChartMode("projected");
-                          setHoveredPointIdx(null);
-                        }}
-                      >
-                        12-Wk Projection
+                        <Icon name="expand" size={14} />
                       </button>
                     </div>
                   </div>
@@ -3385,45 +3430,6 @@ export function UlyssesDashboard({
           {page === "Transactions" && (
             <>
               <Card className="table-card">
-                <div className="table-tools">
-                  <label className="search">
-                    <Icon name="search" size={15} />
-                    <input
-                      type="search"
-                      aria-label="Search transactions by signature or status"
-                      spellCheck={false}
-                      autoComplete="off"
-                      placeholder="Filter by signature or date…"
-                      value={txQuery}
-                      onChange={(e) => setTxQuery(e.target.value)}
-                    />
-                  </label>
-                  <div
-                    className="filter-tabs"
-                    role="tablist"
-                    aria-label="Filter transactions"
-                  >
-                    {(
-                      [
-                        ["all", `All (${onchainActivity.length})`],
-                        ["confirmed", `Completed (${confirmedCount})`],
-                        ["failed", `Failed (${failedCount})`],
-                      ] as const
-                    ).map(([id, label]) => (
-                      <button
-                        key={id}
-                        type="button"
-                        role="tab"
-                        aria-selected={txFilter === id}
-                        className={txFilter === id ? "active" : ""}
-                        onClick={() => setTxFilter(id)}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
                 <div className="table-wrap">
                   <table>
                     <thead>
@@ -3986,8 +3992,8 @@ export function UlyssesDashboard({
           {/* 8. NOTIFICATIONS */}
           {page === "Notifications" && (
             <>
-              <Card className="notice-list">
-                {notices.length === 0 ? (
+              {notices.length === 0 ? (
+                <Card className="notice-list">
                   <div className="empty-state">
                     <span className="empty-state-icon" aria-hidden="true">
                       <Icon name="bell" size={20} />
@@ -3998,11 +4004,14 @@ export function UlyssesDashboard({
                       will show up here automatically.
                     </p>
                   </div>
-                ) : (
-                  notices.map((n) => (
-                    <div
-                      className={`notice-row ${n.unread ? "unread" : ""}`}
+                </Card>
+              ) : (
+                <div className="notice-feed" role="list">
+                  {notices.map((n) => (
+                    <article
+                      className={`notice-card ${n.unread ? "unread" : ""}`}
                       key={n.id}
+                      role="listitem"
                     >
                       <span
                         className={`notice-icon ${n.tone}`}
@@ -4010,18 +4019,20 @@ export function UlyssesDashboard({
                       >
                         <Icon name={n.icon} size={16} />
                       </span>
-                      <div>
-                        <b>{n.title}</b>
+                      <div className="notice-card-body">
+                        <div className="notice-card-top">
+                          <b>{n.title}</b>
+                          <small>{n.time}</small>
+                        </div>
                         <p>{n.body}</p>
-                        <small>{n.time}</small>
                       </div>
                       {n.unread && (
                         <i className="unread-dot" aria-label="Unread" />
                       )}
-                    </div>
-                  ))
-                )}
-              </Card>
+                    </article>
+                  ))}
+                </div>
+              )}
             </>
           )}
 
@@ -4525,6 +4536,29 @@ export function UlyssesDashboard({
           </aside>
         </div>
       )}
+
+      {/* Expanded High-Frame-Rate Fluid Savings Chart Modal */}
+      <ExpandedSavingsChartModal
+        open={chartModalOpen}
+        onClose={() => setChartModalOpen(false)}
+        chartMode={chartMode}
+        onChangeChartMode={(nextMode) => {
+          setChartMode(nextMode);
+          setHoveredPointIdx(null);
+        }}
+        weeklySpendPreset={weeklySpendPreset}
+        onChangeWeeklySpendPreset={setWeeklySpendPreset}
+        points={chartData.points}
+        maxVal={chartData.maxVal}
+        isEmpty={chartData.isEmpty}
+        headlineValue={chartData.headlineValue}
+        deltaLabel={chartData.deltaLabel}
+        coinSymbol={activeCoin.symbol}
+        savingsPct={savingsPct}
+        vaultBalanceUi={vaultBalanceUi}
+        confirmedSaves={Math.max(vault?.savedTxCount ?? 0, sweepHistory.length)}
+        dailyLimitUi={dailyLimitUi}
+      />
 
       {/* Mobile Thumb-Zone Bottom Navigation (visible <= 860px) */}
       <nav className="mobile-tabbar" aria-label="Primary mobile navigation">
