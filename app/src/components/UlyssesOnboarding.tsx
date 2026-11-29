@@ -204,7 +204,7 @@ export function UlyssesOnboarding({
     if (solBalance < 0.006) {
       pushToast(
         "Small SOL Balance Needed",
-        "Click Add 0.05 Devnet SOL below to cover Solana's one-time account setup fee (~0.004 SOL).",
+        "Click Add 0.05 Devnet SOL below to cover Solana's one-time account setup fee (~0.003 SOL).",
         "error"
       );
       return;
@@ -402,7 +402,7 @@ export function UlyssesOnboarding({
                 </span>
                 <div>
                   <b style={{ fontSize: 11, display: "block" }}>
-                    Onchain Firewall Active
+                    Spending Protection Active
                   </b>
                   <small>Daily caps + instant pause</small>
                 </div>

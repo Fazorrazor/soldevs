@@ -2066,6 +2066,14 @@ export function UlyssesDashboard({
           >
             <Icon name="sidebar" size={16} />
           </button>
+          <button
+            type="button"
+            className="mobile-drawer-close"
+            onClick={() => setMobileOpen(false)}
+            aria-label="Close navigation menu"
+          >
+            <Icon name="close" size={16} />
+          </button>
         </div>
 
         <nav aria-label="Dashboard navigation">
@@ -2169,8 +2177,12 @@ export function UlyssesDashboard({
               <Icon name="menu" />
             </button>
             <div className="breadcrumb" aria-label="Current location">
-              <span translate="no">Ulysses</span>
-              <span aria-hidden="true">/</span>
+              <span className="breadcrumb-root" translate="no">
+                Ulysses
+              </span>
+              <span className="breadcrumb-sep" aria-hidden="true">
+                /
+              </span>
               <b>{page}</b>
             </div>
           </div>
@@ -2181,7 +2193,7 @@ export function UlyssesDashboard({
                 Connect Wallet
               </Button>
             )}
-            {page === "Overview" && (
+            {page === "Overview" && connected && publicKey && (
               <Button
                 size="sm"
                 icon="send"
@@ -2190,12 +2202,13 @@ export function UlyssesDashboard({
                 Send &amp; Save
               </Button>
             )}
-            {page === "My Savings" && (
+            {page === "My Savings" && connected && publicKey && (
               <>
                 <Button
                   variant="secondary"
                   size="sm"
                   icon="wallet"
+                  className="hide-mobile"
                   onClick={() => setVisible(true)}
                 >
                   Switch Wallet
@@ -2205,11 +2218,11 @@ export function UlyssesDashboard({
                   icon="plus"
                   onClick={() => setPlanModalOpen(true)}
                 >
-                  New Savings Plan
+                  New Plan
                 </Button>
               </>
             )}
-            {page === "Transactions" && (
+            {page === "Transactions" && connected && publicKey && (
               <Button
                 variant="secondary"
                 size="sm"
@@ -2217,10 +2230,10 @@ export function UlyssesDashboard({
                 onClick={() => refreshOnchainState()}
                 disabled={loadingState}
               >
-                {loadingState ? "Refreshing…" : "Refresh History"}
+                {loadingState ? "Refreshing…" : "Refresh"}
               </Button>
             )}
-            {page === "Savings Rules" && (
+            {page === "Savings Rules" && connected && publicKey && (
               <Button
                 variant={isPaused ? "primary" : "danger"}
                 size="sm"
@@ -2674,9 +2687,7 @@ export function UlyssesDashboard({
                               &amp; Save transfer to watch your balance build
                               here—or preview your 12-week projection.
                             </p>
-                            <div
-                              style={{ display: "flex", gap: 8, marginTop: 4 }}
-                            >
+                            <div className="chart-empty-actions">
                               <Button
                                 size="sm"
                                 icon="send"
@@ -3493,6 +3504,63 @@ export function UlyssesDashboard({
                     </tbody>
                   </table>
                 </div>
+
+                {/* Mobile card list (zero sideways scroll on phone viewports) */}
+                <div className="tx-mobile-list">
+                  {filteredActivity.length === 0 ? (
+                    <div className="empty-state">
+                      <span className="empty-state-icon" aria-hidden="true">
+                        <Icon name="swap" size={18} />
+                      </span>
+                      <b>
+                        {onchainActivity.length === 0
+                          ? "No transactions yet"
+                          : "No matching transactions"}
+                      </b>
+                      <p>
+                        {onchainActivity.length === 0
+                          ? "Confirmed saves, transfers, and withdrawals will appear here."
+                          : "Try clearing your search or switching the status filter."}
+                      </p>
+                    </div>
+                  ) : (
+                    filteredActivity.map((t) => (
+                      <button
+                        type="button"
+                        key={t.signature}
+                        className="tx-mobile-item"
+                        onClick={() => setSelectedTx(t)}
+                      >
+                        <div className="tx-mobile-top">
+                          <div className="tx-mobile-title">
+                            <b>{t.title}</b>
+                            <small className="tnum">
+                              {t.type} · {t.date}
+                            </small>
+                          </div>
+                          <span
+                            className="tx-mobile-amount tnum"
+                            style={{
+                              color: t.contribution.startsWith("+")
+                                ? "var(--success)"
+                                : t.contribution === "—"
+                                  ? "var(--text-muted)"
+                                  : "var(--text-primary)",
+                            }}
+                          >
+                            {t.contribution}
+                          </span>
+                        </div>
+                        <div className="tx-mobile-bottom">
+                          <Status tone={t.tone}>{t.status}</Status>
+                          <span className="mono tx-mobile-sig">
+                            {shortAddr(t.signature)}
+                          </span>
+                        </div>
+                      </button>
+                    ))
+                  )}
+                </div>
               </Card>
             </>
           )}
@@ -3570,7 +3638,7 @@ export function UlyssesDashboard({
                       {formatUsd(delegatedUi)} remaining
                     </span>
                   </div>
-                  <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
+                  <div className="allowance-row">
                     <input
                       aria-label="Auto-save allowance amount"
                       className="field-input tnum"
@@ -3580,23 +3648,26 @@ export function UlyssesDashboard({
                       placeholder="Enter allowance…"
                       value={delegateCapInput}
                       onChange={(e) => setDelegateCapInput(e.target.value)}
-                      style={{ flex: 1 }}
                     />
-                    <Button
-                      disabled={
-                        txBusy || !vault || (Number(delegateCapInput) || 0) <= 0
-                      }
-                      onClick={handleApproveDelegate}
-                    >
-                      Approve Limit
-                    </Button>
-                    <Button
-                      variant="danger"
-                      disabled={txBusy || !vault || delegatedUi <= 0}
-                      onClick={handleRevokeDelegate}
-                    >
-                      Revoke
-                    </Button>
+                    <div className="allowance-actions">
+                      <Button
+                        disabled={
+                          txBusy ||
+                          !vault ||
+                          (Number(delegateCapInput) || 0) <= 0
+                        }
+                        onClick={handleApproveDelegate}
+                      >
+                        Approve Limit
+                      </Button>
+                      <Button
+                        variant="danger"
+                        disabled={txBusy || !vault || delegatedUi <= 0}
+                        onClick={handleRevokeDelegate}
+                      >
+                        Revoke
+                      </Button>
+                    </div>
                   </div>
                 </Card>
               </div>
@@ -3619,14 +3690,7 @@ export function UlyssesDashboard({
                   </span>
                 </div>
 
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "1fr 2fr auto",
-                    gap: 10,
-                    marginTop: 16,
-                  }}
-                >
+                <div className="allowlist-form">
                   <input
                     aria-label="Trusted recipient label"
                     className="field-input"
@@ -3647,7 +3711,7 @@ export function UlyssesDashboard({
                     disabled={txBusy || !vault || !newAllowlistAddr.trim()}
                     onClick={handleAddAllowlist}
                   >
-                    Add Allowlist
+                    Add Recipient
                   </Button>
                 </div>
 
@@ -4461,6 +4525,56 @@ export function UlyssesDashboard({
           </aside>
         </div>
       )}
+
+      {/* Mobile Thumb-Zone Bottom Navigation (visible <= 860px) */}
+      <nav className="mobile-tabbar" aria-label="Primary mobile navigation">
+        {(
+          [
+            { target: "Overview" as Page, label: "Overview", icon: "grid" },
+            { target: "My Savings" as Page, label: "Savings", icon: "vault" },
+            { target: "Send & Save" as Page, label: "Send", icon: "send" },
+            { target: "Transactions" as Page, label: "Activity", icon: "swap" },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.target}
+            type="button"
+            className={page === tab.target && !mobileOpen ? "active" : ""}
+            aria-current={page === tab.target ? "page" : undefined}
+            onClick={() => {
+              setPage(tab.target);
+              setMobileOpen(false);
+            }}
+          >
+            <Icon name={tab.icon} size={18} />
+            <span>{tab.label}</span>
+          </button>
+        ))}
+        <button
+          type="button"
+          className={
+            mobileOpen ||
+            page === "Savings Rules" ||
+            page === "Withdrawals" ||
+            page === "AI Coach" ||
+            page === "Notifications" ||
+            page === "Settings"
+              ? "active"
+              : ""
+          }
+          aria-expanded={mobileOpen}
+          aria-label="More pages and wallet"
+          onClick={() => setMobileOpen((v) => !v)}
+        >
+          <span className="mobile-tab-icon-wrap">
+            <Icon name="menu" size={18} />
+            {unreadCount > 0 && (
+              <i className="mobile-tab-badge" aria-hidden="true" />
+            )}
+          </span>
+          <span>More</span>
+        </button>
+      </nav>
 
       {/* Toasts */}
       <div className="toast-stack" aria-live="polite" aria-atomic="false">
