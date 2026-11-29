@@ -208,6 +208,16 @@ flowchart TD
 
 ---
 
+## Spending in the real world (planned)
+
+ULYSSES keeps part of each incoming transfer in stablecoins and limits what can leave the spendable balance. To make the spendable balance useful in Ghana, we plan to connect it to off-ramps that pay out to Mobile Money. One we are exploring is Bitspenda, a Fedi mini app where a user pays a Lightning invoice and the recipient's Mobile Money account is credited in cedis within seconds.
+
+fedi
+
+Status: not built. No integration or partnership exists yet. Bitspenda is built on Bitcoin Lightning, so a Solana path would need either a Solana payment option from them or a stablecoin-to-Bitcoin swap step, which we have not evaluated. Any live version would go through providers licensed under Ghana's Virtual Asset Service Providers Act (2025).
+
+---
+
 ## Tech Stack
 
 | Layer | Technology | Version |
