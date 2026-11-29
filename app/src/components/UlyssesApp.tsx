@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { fetchVaultConfig } from "@/lib/solana/client";
 import {
@@ -11,16 +11,19 @@ import {
 import { UlyssesDashboard } from "./UlyssesDashboard";
 
 const VIEW_STORAGE_KEY = "ulysses:active-view";
+const PAGE_STORAGE_KEY = "ulysses:active-page";
 
 export function UlyssesApp() {
   const { connection } = useConnection();
-  const { publicKey, connected, connecting } = useWallet();
+  const { publicKey, connected, connecting, disconnect } = useWallet();
 
   // `null` while resolving initial client view so returning dashboard users never see an onboarding flash
   const [view, setView] = useState<"onboarding" | "dashboard" | null>(null);
+  const [onboardingStep, setOnboardingStep] = useState<number>(0);
   const [mode, setMode] = useState<SavingsMode>("Flexible");
   const [goalName, setGoalName] = useState("");
   const [targetAmount, setTargetAmount] = useState(0);
+  const wasConnectedRef = useRef(false);
 
   // Resolve initial view synchronously on client mount from persisted session
   useEffect(() => {
@@ -41,34 +44,50 @@ export function UlyssesApp() {
     }
   }, []);
 
-  // Once wallet adapter finishes auto-connecting, check for an existing live VaultConfig PDA
+  // Track active wallet state: auto-enter dashboard for returning vault owners,
+  // and immediately return to Connect Wallet if the user disconnects externally
   useEffect(() => {
     let active = true;
-    async function checkExistingVault() {
+    async function syncWalletSession() {
       if (connecting) return;
 
-      if (!connected || !publicKey) {
-        setView((prev) => prev ?? "onboarding");
+      if (connected && publicKey) {
+        wasConnectedRef.current = true;
+        const existing = await fetchVaultConfig(connection, publicKey).catch(
+          () => null
+        );
+        if (!active) return;
+
+        if (existing) {
+          try {
+            window.localStorage.setItem(VIEW_STORAGE_KEY, "dashboard");
+          } catch {
+            // Ignore storage errors
+          }
+          setView("dashboard");
+        } else {
+          setView((prev) => prev ?? "onboarding");
+        }
         return;
       }
 
-      const existing = await fetchVaultConfig(connection, publicKey).catch(
-        () => null
-      );
-      if (!active) return;
-
-      if (existing) {
+      // Wallet was connected and has now disconnected (e.g., from Phantom extension)
+      if (wasConnectedRef.current) {
+        wasConnectedRef.current = false;
         try {
-          window.localStorage.setItem(VIEW_STORAGE_KEY, "dashboard");
+          window.localStorage.removeItem(VIEW_STORAGE_KEY);
+          window.sessionStorage.removeItem(PAGE_STORAGE_KEY);
         } catch {
-          // Ignore storage quota errors
+          // Ignore storage errors
         }
-        setView("dashboard");
-      } else {
-        setView((prev) => prev ?? "onboarding");
+        setOnboardingStep(1);
+        setView("onboarding");
+        return;
       }
+
+      setView((prev) => prev ?? "onboarding");
     }
-    void checkExistingVault();
+    void syncWalletSession();
     return () => {
       active = false;
     };
@@ -92,7 +111,26 @@ export function UlyssesApp() {
     } catch {
       // Ignore storage errors
     }
+    setOnboardingStep(0);
     setView("onboarding");
+  };
+
+  const handleDisconnectWallet = async () => {
+    wasConnectedRef.current = false;
+    try {
+      window.localStorage.removeItem(VIEW_STORAGE_KEY);
+      window.sessionStorage.removeItem(PAGE_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+    // Switch UI immediately so user never stays stuck on the dashboard
+    setOnboardingStep(1);
+    setView("onboarding");
+    try {
+      await disconnect();
+    } catch {
+      // Wallet already disconnected
+    }
   };
 
   if (view === null) {
@@ -114,9 +152,15 @@ export function UlyssesApp() {
         initialGoalName={goalName}
         initialTargetAmount={targetAmount}
         onOpenOnboarding={handleOpenOnboarding}
+        onDisconnectWallet={handleDisconnectWallet}
       />
     );
   }
 
-  return <UlyssesOnboarding onComplete={handleOnboardingComplete} />;
+  return (
+    <UlyssesOnboarding
+      initialStep={onboardingStep}
+      onComplete={handleOnboardingComplete}
+    />
+  );
 }

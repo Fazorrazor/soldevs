@@ -5,7 +5,6 @@ import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { useWalletModal } from "@solana/wallet-adapter-react-ui";
 import { LAMPORTS_PER_SOL, PublicKey } from "@solana/web3.js";
 import {
-  AUTOSAVE_PROGRAM_ID,
   DEFAULT_SWEEPER_PUBKEY,
   DEVNET_STABLECOINS,
   deriveVaultPda,
@@ -21,7 +20,6 @@ import {
   Button,
   Icon,
   Status,
-  explorerAddrUrl,
   explorerTxUrl,
   formatUsd,
   formatUsdWhole,
@@ -54,8 +52,10 @@ const STAGES = [
 ];
 
 export function UlyssesOnboarding({
+  initialStep = 0,
   onComplete,
 }: {
+  initialStep?: number;
   onComplete: (result: OnboardingResult) => void;
 }) {
   const { connection } = useConnection();
@@ -63,8 +63,10 @@ export function UlyssesOnboarding({
     useWallet();
   const { setVisible } = useWalletModal();
 
-  const [step, setStep] = useState<number>(0);
+  const [step, setStep] = useState<number>(initialStep);
   const [solBalance, setSolBalance] = useState<number>(0);
+  const [stablecoinBalance, setStablecoinBalance] = useState<number>(0);
+  const [checkingBalances, setCheckingBalances] = useState<boolean>(false);
   const [hasExistingVault, setHasExistingVault] = useState<boolean>(false);
 
   // Rule configuration state
@@ -99,30 +101,51 @@ export function UlyssesOnboarding({
     );
   };
 
-  useEffect(() => {
-    let active = true;
-    async function loadWalletInfo() {
-      if (!publicKey) {
-        setSolBalance(0);
-        setHasExistingVault(false);
-        return;
-      }
-      try {
-        const [lamports, summary] = await Promise.all([
-          connection.getBalance(publicKey),
-          fetchVaultSummary(connection, publicKey),
-        ]);
-        if (!active) return;
-        setSolBalance(lamports / LAMPORTS_PER_SOL);
-        setHasExistingVault(Boolean(summary.vault));
-      } catch {
-        // Ignore transient RPC read errors
-      }
+  const loadWalletInfo = async (ownerPk: PublicKey) => {
+    setCheckingBalances(true);
+    try {
+      const [lamports, summary, ...tokenResults] = await Promise.all([
+        connection.getBalance(ownerPk),
+        fetchVaultSummary(connection, ownerPk),
+        ...DEVNET_STABLECOINS.map((coin) =>
+          connection
+            .getParsedTokenAccountsByOwner(ownerPk, {
+              mint: new PublicKey(coin.mint),
+            })
+            .catch(() => ({ value: [] }))
+        ),
+      ]);
+      const totalStable = tokenResults.reduce((acc, res) => {
+        const amt = res.value.reduce(
+          (sum, acct) =>
+            sum + Number(acct.account.data.parsed?.info?.tokenAmount?.uiAmount ?? 0),
+          0
+        );
+        return acc + amt;
+      }, 0);
+      setSolBalance(lamports / LAMPORTS_PER_SOL);
+      setStablecoinBalance(totalStable);
+      setHasExistingVault(Boolean(summary.vault));
+    } catch {
+      // Ignore transient RPC read errors
+    } finally {
+      setCheckingBalances(false);
     }
-    loadWalletInfo();
-    return () => {
-      active = false;
-    };
+  };
+
+  useEffect(() => {
+    setStep(initialStep);
+  }, [initialStep]);
+
+  useEffect(() => {
+    if (!publicKey) {
+      setSolBalance(0);
+      setStablecoinBalance(0);
+      setHasExistingVault(false);
+      return;
+    }
+    void loadWalletInfo(publicKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connection, publicKey]);
 
   const vaultPda = publicKey ? deriveVaultPda(publicKey)[0].toBase58() : null;
@@ -143,10 +166,12 @@ export function UlyssesOnboarding({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.details || data.error);
+      setStablecoinBalance((prev) => prev + 500);
       pushToast(
-        `Minted 500 Devnet ${symbol}`,
-        `Tx ${shortAddr(data.signature)} confirmed on Solana Devnet.`
+        `Added 500 Devnet ${symbol}`,
+        `Test ${symbol} confirmed in your wallet. You can continue setup now.`
       );
+      void loadWalletInfo(publicKey);
     } catch (err) {
       pushToast(
         "Faucet request failed",
@@ -295,7 +320,6 @@ export function UlyssesOnboarding({
         {step === 0 && (
           <section className="ob-welcome">
             <div className="ob-welcome-copy">
-              <Status tone="green">Solana Devnet · Non-Custodial Vault</Status>
               <h1>
                 Build a better
                 <br />
@@ -304,7 +328,7 @@ export function UlyssesOnboarding({
               <p>
                 Ulysses automatically sets aside your chosen percentage from
                 every wallet transaction into your preferred stablecoin (USDC,
-                USDT, or PYUSD), protected by an onchain Rust firewall.
+                USDT, or PYUSD), protected by your daily spending limits.
               </p>
               <div className="ob-welcome-actions">
                 <Button icon="forward" onClick={() => setStep(1)}>
@@ -321,25 +345,9 @@ export function UlyssesOnboarding({
                     }
                   }}
                 >
-                  {connected ? "Go to Dashboard" : "Connect Phantom / Solflare"}
+                  {connected ? "Go to Dashboard" : "Connect Wallet"}
                 </Button>
               </div>
-              <p style={{ marginTop: 22, fontSize: 12 }}>
-                Live Devnet Program:{" "}
-                <a
-                  href={explorerAddrUrl(AUTOSAVE_PROGRAM_ID.toBase58())}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="mono"
-                  style={{
-                    textDecoration: "underline",
-                    textUnderlineOffset: 3,
-                    color: "var(--text-primary)",
-                  }}
-                >
-                  {shortAddr(AUTOSAVE_PROGRAM_ID.toBase58())}
-                </a>
-              </p>
             </div>
 
             <div className="ob-welcome-visual">
@@ -428,41 +436,57 @@ export function UlyssesOnboarding({
 
                   <dl className="info-list">
                     <div>
-                      <dt>Devnet SOL balance</dt>
-                      <dd>{solBalance.toFixed(4)} SOL</dd>
+                      <dt>SOL balance</dt>
+                      <dd className="tnum">{solBalance.toFixed(4)} SOL</dd>
                     </div>
                     <div>
-                      <dt>Derived Vault PDA</dt>
-                      <dd>{shortAddr(vaultPda)}</dd>
+                      <dt>Stablecoin balance (USDC / USDT)</dt>
+                      <dd className="tnum">
+                        {checkingBalances ? (
+                          "Checking…"
+                        ) : (
+                          <Status tone={stablecoinBalance > 0 ? "green" : "red"}>
+                            {formatUsd(stablecoinBalance)}
+                          </Status>
+                        )}
+                      </dd>
                     </div>
                     <div>
-                      <dt>Existing onchain vault</dt>
+                      <dt>Savings account status</dt>
                       <dd>
                         {hasExistingVault ? (
-                          <Status tone="green">Already initialized</Status>
+                          <Status tone="green">Already set up</Status>
                         ) : (
-                          <Status tone="orange">Not created yet</Status>
+                          <Status tone="orange">Ready to create</Status>
                         )}
                       </dd>
                     </div>
                   </dl>
 
-                  <div className="notice" style={{ alignItems: "center" }}>
-                    <Icon name="spark" />
+                  <div
+                    className={`notice ${stablecoinBalance > 0 ? "success-notice" : ""}`}
+                    style={{ alignItems: "center" }}
+                  >
+                    <Icon name={stablecoinBalance > 0 ? "check" : "shield"} />
                     <div style={{ flex: 1 }}>
-                      <b>Need Devnet test stablecoins for demos?</b>
+                      <b>
+                        {stablecoinBalance > 0
+                          ? "Stablecoin balance verified"
+                          : "Stablecoin required before continuing"}
+                      </b>
                       <p>
-                        Mint 500 free test MockUSDC or MockUSDT straight to your
-                        connected wallet.
+                        {stablecoinBalance > 0
+                          ? "Your wallet holds stablecoins so Ulysses can automatically save even when you spend SOL or other tokens."
+                          : "Hold USDC or USDT in your wallet so Ulysses can automatically set aside your savings percentage on SOL and other wallet transactions."}
                       </p>
                     </div>
                     <div style={{ display: "flex", gap: 6 }}>
                       <Button
-                        variant="secondary"
+                        variant={stablecoinBalance > 0 ? "secondary" : "primary"}
                         disabled={faucetBusy}
                         onClick={() => requestFaucet("USDC")}
                       >
-                        +500 USDC
+                        {faucetBusy ? "Adding…" : "+500 USDC"}
                       </Button>
                       <Button
                         variant="secondary"
@@ -486,16 +510,28 @@ export function UlyssesOnboarding({
                   </Button>
                 )}
                 {connected && hasExistingVault ? (
-                  <Button icon="forward" onClick={finishSetup}>
-                    Open Existing Vault Dashboard
+                  <Button
+                    icon="forward"
+                    disabled={stablecoinBalance <= 0 && !checkingBalances}
+                    onClick={finishSetup}
+                  >
+                    {stablecoinBalance <= 0 && !checkingBalances
+                      ? "Add Stablecoin to Continue"
+                      : "Open Dashboard"}
                   </Button>
                 ) : (
                   <Button
                     icon="forward"
-                    disabled={!connected}
+                    disabled={
+                      !connected ||
+                      checkingBalances ||
+                      stablecoinBalance <= 0
+                    }
                     onClick={() => setStep(2)}
                   >
-                    Continue
+                    {connected && !checkingBalances && stablecoinBalance <= 0
+                      ? "Add Stablecoin to Continue"
+                      : "Continue"}
                   </Button>
                 )}
               </div>

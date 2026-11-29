@@ -204,19 +204,21 @@ export function UlyssesDashboard({
   initialGoalName,
   initialTargetAmount,
   onOpenOnboarding,
+  onDisconnectWallet,
 }: {
   initialMode: SavingsMode;
   initialGoalName: string;
   initialTargetAmount: number;
   onOpenOnboarding: () => void;
+  onDisconnectWallet: () => void | Promise<void>;
 }) {
   const { connection } = useConnection();
-  const { publicKey, connected, sendTransaction, disconnect, wallet } =
-    useWallet();
+  const { publicKey, connected, sendTransaction, wallet } = useWallet();
   const { setVisible } = useWalletModal();
 
   const [page, setPage] = useState<Page>("Overview");
   const pageHydratedRef = useRef(false);
+  const workspaceRef = useRef<HTMLElement | null>(null);
 
   // Restore and persist active dashboard tab across refreshes
   useEffect(() => {
@@ -237,7 +239,9 @@ export function UlyssesDashboard({
     }
   }, []);
 
+  // Persist active tab & reset workspace scroll to top on every page switch
   useEffect(() => {
+    workspaceRef.current?.scrollTo({ top: 0, behavior: "auto" });
     if (!pageHydratedRef.current) return;
     try {
       window.sessionStorage.setItem("ulysses:active-page", page);
@@ -2015,7 +2019,14 @@ export function UlyssesDashboard({
         className={`sidebar ${collapsed ? "collapsed" : ""} ${mobileOpen ? "mobile-open" : ""}`}
       >
         <div className="brand" translate="no">
-          <div className="brand-identity">
+          <div
+            className="brand-identity"
+            onClick={() => {
+              if (collapsed) setCollapsed(false);
+            }}
+            style={collapsed ? { cursor: "pointer" } : undefined}
+            title={collapsed ? "Expand sidebar" : undefined}
+          >
             <BrandMark />
             <b>ULYSSES</b>
           </div>
@@ -2060,16 +2071,6 @@ export function UlyssesDashboard({
         </nav>
 
         <div className="sidebar-bottom">
-          <div className={`monitor ${isPaused ? "paused" : ""}`}>
-            <span aria-hidden="true">
-              <i />
-            </span>
-            <div>
-              <b>{isPaused ? "Savings Paused" : "Auto-Save Active"}</b>
-              <small>Monitoring wallet</small>
-            </div>
-          </div>
-
           <button
             type="button"
             className="profile"
@@ -2157,7 +2158,7 @@ export function UlyssesDashboard({
           </div>
         </header>
 
-        <main id="dashboard-workspace" tabIndex={-1}>
+        <main id="dashboard-workspace" ref={workspaceRef} tabIndex={-1}>
           {isPaused && (
             <div className="paused-banner" role="alert">
               <div>
@@ -3828,7 +3829,7 @@ export function UlyssesDashboard({
                             <Button
                               variant="danger"
                               size="sm"
-                              onClick={() => disconnect()}
+                              onClick={() => void onDisconnectWallet()}
                             >
                               Disconnect
                             </Button>
@@ -4040,35 +4041,65 @@ export function UlyssesDashboard({
             >
               <Icon name="close" size={15} />
             </button>
-            <span className="big-icon" aria-hidden="true">
-              <Icon name="sliders" size={20} />
-            </span>
-            <h2 id="edit-rules-title">Edit Onchain Savings Rules</h2>
-            <p style={{ marginTop: 4 }}>
-              Updates your VaultConfig PDA on Solana Devnet.
-            </p>
+            <div className="modal-header-row">
+              <span className="iconbox" aria-hidden="true">
+                <Icon name="sliders" size={17} />
+              </span>
+              <div>
+                <h2 id="edit-rules-title">Savings Rate &amp; Daily Limit</h2>
+                <p>Choose your auto-save percentage and daily spending cap.</p>
+              </div>
+            </div>
 
-            <label className="ulysses-field">
-              Savings Percentage (<span className="tnum">{editRatePct}%</span>)
+            <div className="modal-rate-box">
+              <div className="modal-rate-head">
+                <span>Savings percentage</span>
+                <strong className="tnum">{editRatePct}%</strong>
+              </div>
+              <div className="modal-rate-presets" role="group" aria-label="Quick rate presets">
+                {[5, 10, 15, 20, 25].map((pct) => (
+                  <button
+                    key={pct}
+                    type="button"
+                    className={editRatePct === pct ? "active" : ""}
+                    onClick={() => setEditRatePct(pct)}
+                  >
+                    {pct}%
+                  </button>
+                ))}
+              </div>
               <input
+                aria-label="Savings percentage"
+                className="modal-range"
                 type="range"
                 min={1}
                 max={50}
                 value={editRatePct}
                 onChange={(e) => setEditRatePct(Number(e.target.value))}
-                style={{ padding: 0, accentColor: "var(--accent)" }}
               />
-            </label>
+              <div className="modal-range-bounds tnum">
+                <span>1%</span>
+                <span>50% max</span>
+              </div>
+            </div>
 
             <label className="ulysses-field">
-              Daily Firewall Spending Cap ({activeCoin.symbol}, 0 = unlimited)
-              <input
-                type="number"
-                inputMode="decimal"
-                min="0"
-                value={editDailyCap}
-                onChange={(e) => setEditDailyCap(e.target.value)}
-              />
+              Daily spending limit ({activeCoin.symbol})
+              <div className="amount-input">
+                <span>$</span>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  placeholder="0 (Unlimited)"
+                  value={editDailyCap}
+                  onChange={(e) => setEditDailyCap(e.target.value)}
+                />
+                <b>{activeCoin.symbol}</b>
+              </div>
+              <small className="modal-hint">
+                Leave at 0 or blank for no daily spending limit.
+              </small>
             </label>
 
             <div className="modal-actions">
@@ -4079,7 +4110,7 @@ export function UlyssesDashboard({
                 Cancel
               </Button>
               <Button disabled={txBusy} onClick={() => handleSaveRules()}>
-                {txBusy ? "Saving…" : "Sign & Save Onchain"}
+                {txBusy ? "Saving…" : "Save Changes"}
               </Button>
             </div>
           </div>
