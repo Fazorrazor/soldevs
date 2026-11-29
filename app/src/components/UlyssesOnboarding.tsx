@@ -316,7 +316,11 @@ export function UlyssesOnboarding({
         <div className="ob-top-actions">
           {connected && publicKey ? (
             <Button variant="secondary" onClick={() => finishSetup()}>
-              Open Dashboard ({shortAddr(publicKey.toBase58())})
+              Open Dashboard
+              <span className="hide-mobile">
+                {" "}
+                ({shortAddr(publicKey.toBase58())})
+              </span>
             </Button>
           ) : (
             <>
@@ -445,6 +449,8 @@ export function UlyssesOnboarding({
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "space-between",
+                      flexWrap: "wrap",
+                      gap: 10,
                       paddingBottom: 16,
                       borderBottom: "1px solid #ececea",
                     }}
@@ -505,9 +511,9 @@ export function UlyssesOnboarding({
                       </div>
                     </div>
                   ) : (
-                    <div className="notice" style={{ alignItems: "center" }}>
+                    <div className="notice notice-with-actions">
                       <Icon name="shield" />
-                      <div style={{ flex: 1 }}>
+                      <div className="notice-body">
                         <b>Stablecoin required before continuing</b>
                         <p>
                           Hold USDC or USDT in your wallet so Ulysses can
@@ -515,7 +521,7 @@ export function UlyssesOnboarding({
                           and other wallet transactions.
                         </p>
                       </div>
-                      <div style={{ display: "flex", gap: 6 }}>
+                      <div className="notice-actions">
                         <Button
                           variant="primary"
                           disabled={faucetBusy}
@@ -900,9 +906,9 @@ export function UlyssesOnboarding({
               </dl>
 
               {solBalance < 0.006 ? (
-                <div className="notice error-notice" style={{ alignItems: "center" }}>
+                <div className="notice error-notice notice-with-actions">
                   <Icon name="shield" />
-                  <div style={{ flex: 1 }}>
+                  <div className="notice-body">
                     <b>Small SOL balance needed for network fee</b>
                     <p>
                       Solana requires a small one-time network fee (~0.003 SOL)
@@ -910,13 +916,15 @@ export function UlyssesOnboarding({
                       is not touched. Add test SOL to continue.
                     </p>
                   </div>
-                  <Button
-                    size="sm"
-                    disabled={faucetBusy}
-                    onClick={() => requestFaucet("SOL")}
-                  >
-                    {faucetBusy ? "Adding…" : "Add 0.05 Devnet SOL"}
-                  </Button>
+                  <div className="notice-actions">
+                    <Button
+                      size="sm"
+                      disabled={faucetBusy}
+                      onClick={() => requestFaucet("SOL")}
+                    >
+                      {faucetBusy ? "Adding…" : "Add 0.05 Devnet SOL"}
+                    </Button>
+                  </div>
                 </div>
               ) : (
                 <div className="notice">
