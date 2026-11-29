@@ -16,17 +16,35 @@ Track: Behavioral
 
 ## Screenshots & Walkthrough
 
-No screenshots are embedded yet — `docs/img/` is empty. See `docs/screenshots-needed.md` for the seven exact screens to capture.
+Screenshots captured in `docs/img/` and embedded below.
 
-**What you see** (numbered walkthrough matching the screens):
+### Landing
 
-1. **Landing (`/`)** — Hero value prop, "Connect Solana Wallet" CTA (Phantom/Solflare/Backpack), live Devnet Program badge with Explorer link to `AztvYF6USKq5grBqgyaLZkHX4AKYvvsHUtyeuHC6fn7m`.
-2. **Onboarding (`/onboarding`, Step 2)** — Firewall Guardrails: daily spending cap input (0 = unlimited), optional cooldown timer, first trusted recipient allowlist field, "Create Savings Vault" CTA.
-3. **Dashboard (`/dashboard`)** — Vault Balance Hero Card (total saved, PDA copy, Explorer link, active/paused pill); Auto-Save Status Strip (rate, allowance bar, `saved_tx_count`); Recent Auto-Save Feed (last 5 txs with outgoing amount, % deducted, mode, signature link).
-4. **Send (`/send`)** — Transfer form with recipient chip, token selector, amount; Live Split Breakdown (recipient net, auto-save deduction, conversion preview, remaining daily cap); Pre-Sign Safety Check Panel (safe/blocked verdict with firewall reason).
-5. **Firewall (`/firewall`)** — Emergency Kill Switch banner (Pause/Resume toggle); Daily Spending Cap meter with 24hr reset countdown; Trusted Recipient Allowlist table (Add/Remove `AllowlistEntry` PDAs); Delegation Guardrails (Update/Revoke SPL delegate cap).
-6. **Coach (`/coach`)** — Live Context Strip (total saved, rate, stablecoin, firewall status); Quick Prompt Chips; Chat Feed with plain-English response and Proposed Action Cards (Review & Approve on Solana buttons).
-7. **Explorer Transaction** — Solana Explorer page for a `split_send` or `auto_sweep` transaction on Devnet.
+![Landing](/docs/img/landing.png)
+
+### Dashboard
+
+![Dashboard](/docs/img/dashboard.png)
+
+### Send
+
+![Send](/docs/img/send.png)
+
+### Firewall
+
+![Firewall](/docs/img/firewall.png)
+
+### Explorer Transaction
+
+![Explorer Transaction](/docs/img/explorer.png)
+
+**What you see** (walkthrough of captured screenshots, matching the walkthrough order):
+
+1. **Landing** — See screenshot above. Hero value prop, "Connect Solana Wallet" CTA (Phantom/Solflare/Backpack), live Devnet Program badge with Explorer link to `AztvYF6USKq5grBqgyaLZkHX4AKYvvsHUtyeuHC6fn7m`.
+2. **Dashboard** — See screenshot above. Vault Balance Hero Card (total saved, PDA copy, Explorer link, active/paused pill); Auto-Save Status Strip (rate, allowance bar, `saved_tx_count`); Recent Auto-Save Feed (last 5 txs with outgoing amount, % deducted, mode, signature link).
+3. **Send** — See screenshot above. Transfer form with recipient chip, token selector, amount; Live Split Breakdown (recipient net, auto-save deduction, conversion preview, remaining daily cap); Pre-Sign Safety Check Panel (safe/blocked verdict with firewall reason).
+4. **Firewall** — See screenshot above. Emergency Kill Switch banner (Pause/Resume toggle); Daily Spending Cap meter with 24hr reset countdown; Trusted Recipient Allowlist table (Add/Remove `AllowlistEntry` PDAs); Delegation Guardrails (Update/Revoke SPL delegate cap).
+5. **Explorer Transaction** — See screenshot above. Solana Explorer page for a `split_send` or `auto_sweep` transaction on Devnet.
 
 ---
 
@@ -335,7 +353,20 @@ The following claims from the previous `README.md` could not be confirmed in the
 
 ## Missing Images
 
-All seven screenshots listed in `docs/screenshots-needed.md` are missing from `docs/img/` (directory is empty). They must be captured from the live app or localhost before final submission.
+Captured screenshots are embedded above in `docs/img/`:
+
+- `landing.png` — Landing (`/`)
+- `dashboard.png` — Dashboard (`/dashboard`)
+- `send.png` — Send (`/send`)
+- `firewall.png` — Firewall (`/firewall`)
+- `explorer.png` — Explorer Transaction
+
+The following screenshots remain uncaptured and must be captured from the live app or localhost before final submission:
+
+- Onboarding (`/onboarding`) — `02-onboarding.png`
+- Coach (`/coach`) — `06-coach.png`
+
+All images should be PNG, ~1400 px wide, no wallet popups showing private data, no seed phrases visible.
 
 ---
 
