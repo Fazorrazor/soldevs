@@ -122,6 +122,61 @@ function sanitizeNoticeMessage(raw: string): string {
   return text.length > 180 ? `${text.slice(0, 177)}…` : text;
 }
 
+function buildMonotonePath(pts: { x: number; y: number }[]): string {
+  if (pts.length === 0) return "";
+  if (pts.length === 1) return `M${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  if (pts.length === 2) {
+    return `M${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)} L${pts[1].x.toFixed(1)} ${pts[1].y.toFixed(1)}`;
+  }
+
+  const n = pts.length;
+  const dx: number[] = [];
+  const slopes: number[] = [];
+  for (let i = 0; i < n - 1; i++) {
+    const d = pts[i + 1].x - pts[i].x || 1;
+    dx.push(d);
+    slopes.push((pts[i + 1].y - pts[i].y) / d);
+  }
+
+  const tangents: number[] = new Array(n).fill(0);
+  tangents[0] = slopes[0];
+  tangents[n - 1] = slopes[n - 2];
+  for (let i = 1; i < n - 1; i++) {
+    if (slopes[i - 1] * slopes[i] <= 0) {
+      tangents[i] = 0;
+    } else {
+      tangents[i] = (slopes[i - 1] + slopes[i]) / 2;
+    }
+  }
+
+  for (let i = 0; i < n - 1; i++) {
+    if (slopes[i] === 0) {
+      tangents[i] = 0;
+      tangents[i + 1] = 0;
+    } else {
+      const a = tangents[i] / slopes[i];
+      const b = tangents[i + 1] / slopes[i];
+      const norm = Math.hypot(a, b);
+      if (norm > 3) {
+        const scale = 3 / norm;
+        tangents[i] = scale * a * slopes[i];
+        tangents[i + 1] = scale * b * slopes[i];
+      }
+    }
+  }
+
+  let d = `M${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  for (let i = 0; i < n - 1; i++) {
+    const seg = dx[i] / 3;
+    const cp1x = pts[i].x + seg;
+    const cp1y = pts[i].y + tangents[i] * seg;
+    const cp2x = pts[i + 1].x - seg;
+    const cp2y = pts[i + 1].y - tangents[i + 1] * seg;
+    d += ` C${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${pts[i + 1].x.toFixed(1)} ${pts[i + 1].y.toFixed(1)}`;
+  }
+  return d;
+}
+
 const NAV_GROUPS: { label: string; items: { name: Page; icon: string }[] }[] = [
   {
     label: "Vault",
@@ -201,6 +256,30 @@ export function UlyssesDashboard({
   const [weeklySpendPreset, setWeeklySpendPreset] = useState<number>(250);
   const [hoveredPointIdx, setHoveredPointIdx] = useState<number | null>(null);
   const [quickstartDismissed, setQuickstartDismissed] = useState(false);
+  const [sweepHistory, setSweepHistory] = useState<
+    { amount: number; label: string; ts: number }[]
+  >([]);
+  const chartBoxRef = useRef<HTMLDivElement | null>(null);
+  const [chartSize, setChartSize] = useState({ width: 640, height: 204 });
+
+  // Measure chart container dynamically so SVG curves & dots stay crisp at every viewport width
+  useEffect(() => {
+    const el = chartBoxRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setChartSize({
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+        });
+      }
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [page]);
 
   // Transactions filter & search state
   const [txQuery, setTxQuery] = useState("");
@@ -461,6 +540,25 @@ export function UlyssesDashboard({
         const sweeps: SweepRow[] = Array.isArray(backendData?.sweeps)
           ? backendData.sweeps
           : [];
+
+        const shortTimeFmt = new Intl.DateTimeFormat(undefined, {
+          month: "short",
+          day: "numeric",
+          hour: "numeric",
+          minute: "2-digit",
+        });
+        const realSaves = sweeps
+          .filter((s) => s.status === "swept" && Number(s.saved_amount) > 0)
+          .map((s) => {
+            const ts = Date.parse(s.created_at) || Date.now();
+            return {
+              amount: Number(s.saved_amount),
+              ts,
+              label: shortTimeFmt.format(new Date(ts)),
+            };
+          })
+          .sort((a, b) => a.ts - b.ts);
+        setSweepHistory(realSaves);
 
         for (const s of sweeps) {
           const displaySig = s.sweep_signature || s.source_signature;
@@ -927,27 +1025,28 @@ export function UlyssesDashboard({
   const unreadCount = notices.filter((n) => n.unread).length;
   const initialLoading = loadingState && !summary;
 
-  // Honest chart series (Live Vault vs. 12-Week Projection)
+  // Real cumulative savings curve (Live Vault) vs. 12-Week Projection
   const chartData = useMemo(() => {
     if (chartMode === "projected") {
       const weeklySave = (weeklySpendPreset * savingsPct) / 100;
       const points = Array.from({ length: 7 }, (_, i) => {
         const wk = i * 2;
+        const val = Number((vaultBalanceUi + weeklySave * wk).toFixed(2));
         return {
           label: wk === 0 ? "Now" : `Wk ${wk}`,
-          value: vaultBalanceUi + weeklySave * wk,
+          detailLabel: wk === 0 ? "Current balance" : `Week ${wk} projection`,
+          value: val,
+          delta: wk === 0 ? 0 : Number((weeklySave * wk).toFixed(2)),
         };
       });
-      const maxVal = Math.max(
-        50,
-        Math.ceil((points[points.length - 1].value * 1.18) / 25) * 25
-      );
+      const topVal = points[points.length - 1].value;
+      const maxVal = Math.max(50, Math.ceil((topVal * 1.18) / 25) * 25);
       return {
         points,
         maxVal,
         isEmpty: false,
-        headlineValue: points[points.length - 1].value,
-        deltaLabel: `+${formatUsd(weeklySave)}/wk projected at ${savingsPct}% of ${formatUsdWhole(weeklySpendPreset)}/wk`,
+        headlineValue: topVal,
+        deltaLabel: `+${formatUsd(weeklySave)}/wk at ${savingsPct}% of ${formatUsdWhole(weeklySpendPreset)}/wk`,
       };
     }
 
@@ -955,8 +1054,8 @@ export function UlyssesDashboard({
     if (vaultBalanceUi <= 0 && saves === 0) {
       return {
         points: [
-          { label: "Start", value: 0 },
-          { label: "Now", value: 0 },
+          { label: "Start", detailLabel: "Account opened", value: 0, delta: 0 },
+          { label: "Now", detailLabel: "Current balance", value: 0, delta: 0 },
         ],
         maxVal: 100,
         isEmpty: true,
@@ -965,50 +1064,94 @@ export function UlyssesDashboard({
       };
     }
 
-    const steps = Math.max(2, Math.min(7, saves + 1));
-    const points = Array.from({ length: steps }, (_, i) => {
-      const frac = i / (steps - 1);
-      return {
-        label: i === 0 ? "Init" : i === steps - 1 ? "Now" : `Save #${i}`,
-        value: Number((vaultBalanceUi * frac).toFixed(2)),
-      };
-    });
-    const maxVal = Math.max(
-      25,
-      Math.ceil((vaultBalanceUi * 1.25) / 10) * 10
-    );
+    const pts: {
+      label: string;
+      detailLabel: string;
+      value: number;
+      delta: number;
+    }[] = [{ label: "Start", detailLabel: "Account opened", value: 0, delta: 0 }];
+
+    if (sweepHistory.length > 0) {
+      const recent = sweepHistory.slice(-6);
+      const recentSum = recent.reduce((acc, s) => acc + s.amount, 0);
+      const priorBalance = Math.max(0, Number((vaultBalanceUi - recentSum).toFixed(2)));
+      let running = priorBalance;
+
+      if (priorBalance > 0.01) {
+        pts.push({
+          label: "Initial",
+          detailLabel: "Earlier savings",
+          value: priorBalance,
+          delta: priorBalance,
+        });
+      }
+
+      recent.forEach((s, idx) => {
+        running = Number((running + s.amount).toFixed(2));
+        const isLast = idx === recent.length - 1;
+        pts.push({
+          label: isLast ? "Now" : `Save #${pts.length}`,
+          detailLabel: s.label,
+          value: isLast ? Number(vaultBalanceUi.toFixed(2)) : running,
+          delta: Number(s.amount.toFixed(2)),
+        });
+      });
+    } else {
+      const steps = Math.max(2, Math.min(6, saves + 1));
+      let prevVal = 0;
+      for (let i = 1; i < steps; i++) {
+        const frac = i / (steps - 1);
+        const val = Number((vaultBalanceUi * frac).toFixed(2));
+        pts.push({
+          label: i === steps - 1 ? "Now" : `Save #${i}`,
+          detailLabel: i === steps - 1 ? "Current balance" : `Confirmed save #${i}`,
+          value: val,
+          delta: Number((val - prevVal).toFixed(2)),
+        });
+        prevVal = val;
+      }
+    }
+
+    const maxPoint = Math.max(...pts.map((p) => p.value), vaultBalanceUi);
+    const step = maxPoint > 200 ? 50 : maxPoint > 80 ? 20 : 10;
+    const maxVal = Math.max(20, Math.ceil((maxPoint * 1.22) / step) * step);
     return {
-      points,
+      points: pts,
       maxVal,
       isEmpty: false,
       headlineValue: vaultBalanceUi,
-      deltaLabel: `+${savingsPct}% saved automatically across ${saves} confirmed ${saves === 1 ? "save" : "saves"}`,
+      deltaLabel: `+${savingsPct}% saved automatically across ${Math.max(saves, sweepHistory.length)} confirmed ${Math.max(saves, sweepHistory.length) === 1 ? "save" : "saves"}`,
     };
-  }, [chartMode, weeklySpendPreset, savingsPct, vaultBalanceUi, vault]);
+  }, [chartMode, weeklySpendPreset, savingsPct, vaultBalanceUi, vault, sweepHistory]);
 
   const svgGeometry = useMemo(() => {
-    const W = 700;
-    const H = 196;
-    const padTop = 10;
-    const usableH = H - padTop;
+    const W = Math.max(220, chartSize.width);
+    const H = Math.max(160, chartSize.height);
+    const padX = 8;
+    const padTop = 14;
+    const padBottom = 6;
+    const usableW = W - padX * 2;
+    const usableH = H - padTop - padBottom;
+    const baseY = H - padBottom;
+
     const pts = chartData.points.map((p, idx) => {
       const x =
         chartData.points.length === 1
-          ? W
-          : (idx / (chartData.points.length - 1)) * W;
+          ? W - padX
+          : padX + (idx / (chartData.points.length - 1)) * usableW;
       const ratio = chartData.maxVal > 0 ? p.value / chartData.maxVal : 0;
-      const y = H - Math.max(0, Math.min(1, ratio)) * usableH;
+      const y = baseY - Math.max(0, Math.min(1, ratio)) * usableH;
       return { ...p, x, y };
     });
-    const linePath = pts
-      .map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
-      .join(" ");
+
+    const linePath = buildMonotonePath(pts);
     const areaPath =
       pts.length > 0
-        ? `${linePath} L${pts[pts.length - 1].x.toFixed(1)} ${H} L${pts[0].x.toFixed(1)} ${H} Z`
+        ? `${linePath} L${pts[pts.length - 1].x.toFixed(1)} ${baseY.toFixed(1)} L${pts[0].x.toFixed(1)} ${baseY.toFixed(1)} Z`
         : "";
-    return { pts, linePath, areaPath, W, H };
-  }, [chartData]);
+    const gridYs = [padTop, padTop + usableH / 2, baseY];
+    return { pts, linePath, areaPath, W, H, baseY, padTop, gridYs };
+  }, [chartData, chartSize]);
 
   // Filtered transactions for ledger page
   const filteredActivity = useMemo(() => {
@@ -2224,12 +2367,20 @@ export function UlyssesDashboard({
                   <div className="chart-toolbar">
                     <div className="chart-value">
                       <strong className="tnum">
-                        {formatUsd(chartData.headlineValue)}
+                        {formatUsd(
+                          activePoint && !chartData.isEmpty
+                            ? activePoint.value
+                            : chartData.headlineValue
+                        )}
                       </strong>
                       <span
                         className={chartData.isEmpty ? "muted-delta" : ""}
                       >
-                        {chartData.deltaLabel}
+                        {activePoint && !chartData.isEmpty
+                          ? activePoint.delta > 0
+                            ? `${activePoint.detailLabel} · +${formatUsd(activePoint.delta)}`
+                            : activePoint.detailLabel
+                          : chartData.deltaLabel}
                       </span>
                     </div>
 
@@ -2238,7 +2389,7 @@ export function UlyssesDashboard({
                         className="chart-presets"
                         aria-label="Weekly outgoing spend assumption"
                       >
-                        {[100, 250, 500].map((amt) => (
+                        {[100, 250, 500, 1000].map((amt) => (
                           <button
                             key={amt}
                             type="button"
@@ -2247,111 +2398,231 @@ export function UlyssesDashboard({
                             }
                             onClick={() => setWeeklySpendPreset(amt)}
                           >
-                            ${amt}/wk
+                            {amt >= 1000 ? "$1k/wk" : `$${amt}/wk`}
                           </button>
                         ))}
                       </div>
                     )}
                   </div>
 
-                  <div
-                    className="chart"
-                    onMouseLeave={() => setHoveredPointIdx(null)}
-                  >
+                  <div className="chart-shell">
                     <div className="ylabels" aria-hidden="true">
                       <span>{formatUsdWhole(chartData.maxVal)}</span>
                       <span>{formatUsdWhole(chartData.maxVal / 2)}</span>
                       <span>$0</span>
                     </div>
 
-                    {activePoint && !chartData.isEmpty && (
-                      <div className="chart-tooltip tnum">
-                        <span>{activePoint.label}</span>
-                        <b>{formatUsd(activePoint.value)}</b>
-                      </div>
-                    )}
+                    <div className="chart-stage">
+                      <div
+                        ref={chartBoxRef}
+                        className="chart-canvas"
+                        onPointerMove={(e) => {
+                          if (chartData.isEmpty || svgGeometry.pts.length === 0)
+                            return;
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          const relX = e.clientX - rect.left;
+                          let nearestIdx = 0;
+                          let minDist = Infinity;
+                          svgGeometry.pts.forEach((pt, idx) => {
+                            const dist = Math.abs(pt.x - relX);
+                            if (dist < minDist) {
+                              minDist = dist;
+                              nearestIdx = idx;
+                            }
+                          });
+                          setHoveredPointIdx(nearestIdx);
+                        }}
+                        onPointerLeave={() => setHoveredPointIdx(null)}
+                      >
+                        {activePoint && !chartData.isEmpty && (
+                          <div
+                            className="chart-floating-tip tnum"
+                            style={{
+                              left: `${Math.min(
+                                Math.max(activePoint.x, 74),
+                                Math.max(74, svgGeometry.W - 74)
+                              )}px`,
+                              top: `${Math.max(activePoint.y, 46)}px`,
+                            }}
+                          >
+                            <div className="chart-floating-tip-row">
+                              <b>{formatUsd(activePoint.value)}</b>
+                              {activePoint.delta > 0 && (
+                                <em>+{formatUsd(activePoint.delta)}</em>
+                              )}
+                            </div>
+                            <span>{activePoint.detailLabel}</span>
+                          </div>
+                        )}
 
-                    <svg
-                      viewBox={`0 0 ${svgGeometry.W} ${svgGeometry.H}`}
-                      preserveAspectRatio="none"
-                      aria-label={
-                        chartMode === "live"
-                          ? "Confirmed vault savings chart"
-                          : "Projected 12-week savings chart"
-                      }
-                    >
-                      <defs>
-                        <linearGradient
-                          id="ulysses-fill"
-                          x1="0"
-                          y1="0"
-                          x2="0"
-                          y2="1"
+                        <svg
+                          viewBox={`0 0 ${svgGeometry.W} ${svgGeometry.H}`}
+                          aria-label={
+                            chartMode === "live"
+                              ? "Confirmed vault savings chart"
+                              : "Projected 12-week savings chart"
+                          }
                         >
-                          <stop
-                            offset="0"
-                            stopColor="#c85a3f"
-                            stopOpacity={chartMode === "projected" ? ".18" : ".24"}
-                          />
-                          <stop
-                            offset="1"
-                            stopColor="#c85a3f"
-                            stopOpacity="0"
-                          />
-                        </linearGradient>
-                      </defs>
-                      {!chartData.isEmpty && (
-                        <>
-                          <path className="area" d={svgGeometry.areaPath} />
-                          <path
-                            className={`line ${chartMode === "projected" ? "line-projected" : ""}`}
-                            d={svgGeometry.linePath}
-                          />
-                          {svgGeometry.pts.map((pt, idx) => (
-                            <circle
-                              key={pt.label}
-                              className="chart-point"
-                              cx={pt.x}
-                              cy={pt.y}
-                              r={hoveredPointIdx === idx ? 5.5 : 3.5}
-                              onMouseEnter={() => setHoveredPointIdx(idx)}
+                          <defs>
+                            <linearGradient
+                              id="ulysses-fill"
+                              x1="0"
+                              y1="0"
+                              x2="0"
+                              y2="1"
+                            >
+                              <stop
+                                offset="0%"
+                                stopColor={
+                                  chartMode === "projected"
+                                    ? "#1a744b"
+                                    : "#c85a3f"
+                                }
+                                stopOpacity={
+                                  chartMode === "projected" ? "0.18" : "0.22"
+                                }
+                              />
+                              <stop
+                                offset="75%"
+                                stopColor={
+                                  chartMode === "projected"
+                                    ? "#1a744b"
+                                    : "#c85a3f"
+                                }
+                                stopOpacity="0.04"
+                              />
+                              <stop
+                                offset="100%"
+                                stopColor={
+                                  chartMode === "projected"
+                                    ? "#1a744b"
+                                    : "#c85a3f"
+                                }
+                                stopOpacity="0"
+                              />
+                            </linearGradient>
+                          </defs>
+
+                          {svgGeometry.gridYs.map((y, idx) => (
+                            <line
+                              key={idx}
+                              x1={0}
+                              x2={svgGeometry.W}
+                              y1={y}
+                              y2={y}
+                              className={
+                                idx === svgGeometry.gridYs.length - 1
+                                  ? "chart-baseline"
+                                  : "chart-gridline"
+                              }
                             />
                           ))}
-                        </>
-                      )}
-                    </svg>
 
-                    {chartData.isEmpty && (
-                      <div className="chart-empty-overlay">
-                        <b>No saves recorded yet</b>
-                        <p>
-                          Your savings account starts at $0.00. Make a Send
-                          &amp; Save transfer to watch your balance build
-                          here—or preview your 12-week projection.
-                        </p>
-                        <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
-                          <Button
-                            size="sm"
-                            icon="send"
-                            onClick={() => setPage("Send & Save")}
-                          >
-                            Send &amp; Save
-                          </Button>
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => setChartMode("projected")}
-                          >
-                            Preview 12-Wk Projection
-                          </Button>
-                        </div>
+                          {!chartData.isEmpty && (
+                            <g key={chartMode} className="chart-series">
+                              <path
+                                className="chart-area"
+                                d={svgGeometry.areaPath}
+                              />
+                              <path
+                                className={`chart-line ${chartMode === "projected" ? "projected" : ""}`}
+                                d={svgGeometry.linePath}
+                              />
+
+                              {activePoint && (
+                                <line
+                                  className="chart-crosshair"
+                                  x1={activePoint.x}
+                                  x2={activePoint.x}
+                                  y1={svgGeometry.padTop}
+                                  y2={svgGeometry.baseY}
+                                />
+                              )}
+
+                              {svgGeometry.pts.map((pt, idx) => {
+                                const isActive = hoveredPointIdx === idx;
+                                const isLast =
+                                  hoveredPointIdx === null &&
+                                  idx === svgGeometry.pts.length - 1;
+                                if (isActive || isLast) {
+                                  return (
+                                    <g key={`${pt.label}-${idx}`}>
+                                      <circle
+                                        className={`chart-dot-halo ${chartMode === "projected" ? "projected" : ""}`}
+                                        cx={pt.x}
+                                        cy={pt.y}
+                                        r={isActive ? 10 : 8}
+                                      />
+                                      <circle
+                                        className={`chart-dot-active ${chartMode === "projected" ? "projected" : ""}`}
+                                        cx={pt.x}
+                                        cy={pt.y}
+                                        r={4.5}
+                                      />
+                                    </g>
+                                  );
+                                }
+                                return (
+                                  <circle
+                                    key={`${pt.label}-${idx}`}
+                                    className={`chart-dot ${chartMode === "projected" ? "projected" : ""}`}
+                                    cx={pt.x}
+                                    cy={pt.y}
+                                    r={3}
+                                  />
+                                );
+                              })}
+                            </g>
+                          )}
+                        </svg>
+
+                        {chartData.isEmpty && (
+                          <div className="chart-empty-overlay">
+                            <b>No saves recorded yet</b>
+                            <p>
+                              Your savings account starts at $0.00. Make a Send
+                              &amp; Save transfer to watch your balance build
+                              here—or preview your 12-week projection.
+                            </p>
+                            <div
+                              style={{ display: "flex", gap: 8, marginTop: 4 }}
+                            >
+                              <Button
+                                size="sm"
+                                icon="send"
+                                onClick={() => setPage("Send & Save")}
+                              >
+                                Send &amp; Save
+                              </Button>
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => setChartMode("projected")}
+                              >
+                                Preview 12-Wk Projection
+                              </Button>
+                            </div>
+                          </div>
+                        )}
                       </div>
-                    )}
 
-                    <div className="xlabels" aria-hidden="true">
-                      {chartData.points.map((pt) => (
-                        <span key={pt.label}>{pt.label}</span>
-                      ))}
+                      <div className="xlabels" aria-hidden="true">
+                        {chartData.points.map((pt, idx) => (
+                          <span
+                            key={`${pt.label}-${idx}`}
+                            style={{
+                              color:
+                                hoveredPointIdx === idx
+                                  ? "var(--text-primary)"
+                                  : undefined,
+                              fontWeight:
+                                hoveredPointIdx === idx ? 600 : undefined,
+                            }}
+                          >
+                            {pt.label}
+                          </span>
+                        ))}
+                      </div>
                     </div>
                   </div>
                 </Card>

@@ -205,23 +205,25 @@ body:has(.app-shell) {
   display: flex;
   flex-direction: column;
   background: var(--bg-sidebar);
+  overflow: hidden;
+  will-change: width;
   transition:
-    width 240ms var(--ease-out),
-    flex-basis 240ms var(--ease-out);
+    width 340ms cubic-bezier(0.22, 1, 0.36, 1),
+    flex-basis 340ms cubic-bezier(0.22, 1, 0.36, 1);
   z-index: 20;
 }
 
 .brand {
+  position: relative;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
   height: 36px;
-  padding: 0 4px 0 10px;
+  padding: 0 7px;
   letter-spacing: 0.09em;
   font-size: 14px;
   font-weight: 700;
   color: var(--text-primary);
+  overflow: hidden;
 }
 
 .brand-identity {
@@ -229,9 +231,18 @@ body:has(.app-shell) {
   align-items: center;
   gap: 10px;
   min-width: 0;
+  white-space: nowrap;
+  opacity: 1;
+  transform: translateX(0);
+  transition:
+    opacity 220ms cubic-bezier(0.22, 1, 0.36, 1) 70ms,
+    transform 280ms cubic-bezier(0.22, 1, 0.36, 1) 40ms;
 }
 
 .sidebar-toggle {
+  position: absolute;
+  right: 7px;
+  top: 3px;
   width: 30px;
   height: 30px;
   flex: 0 0 30px;
@@ -242,9 +253,9 @@ body:has(.app-shell) {
   display: grid;
   place-items: center;
   transition:
-    background-color 150ms var(--ease-out),
-    color 150ms var(--ease-out),
-    transform 120ms var(--ease-out);
+    background-color 160ms var(--ease-out),
+    color 160ms var(--ease-out),
+    transform 160ms var(--ease-out);
 }
 
 .sidebar-toggle:active {
@@ -280,7 +291,8 @@ body:has(.app-shell) {
   gap: 14px;
   margin-top: 20px;
   overflow-y: auto;
-  padding-right: 2px;
+  overflow-x: hidden;
+  transition: gap 300ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .nav-group {
@@ -295,26 +307,55 @@ body:has(.app-shell) {
   font-weight: 600;
   color: var(--text-muted);
   letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  max-height: 24px;
+  opacity: 1;
+  transform: translateX(0);
+  transition:
+    opacity 180ms cubic-bezier(0.22, 1, 0.36, 1) 60ms,
+    max-height 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    padding-bottom 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .sidebar nav button {
   height: 38px;
+  width: 100%;
   border: 1px solid transparent;
   background: transparent;
   border-radius: 10px;
   color: var(--text-secondary);
   display: flex;
   align-items: center;
-  gap: 11px;
-  padding: 0 12px;
+  padding: 0 13px;
   font-size: 13.5px;
   font-weight: 500;
   text-align: left;
+  overflow: hidden;
   transition:
     background-color 150ms var(--ease-out),
     color 150ms var(--ease-out),
     border-color 150ms var(--ease-out),
     transform 120ms var(--ease-out);
+}
+
+.sidebar nav button svg {
+  flex: 0 0 16px;
+}
+
+.sidebar nav button span {
+  margin-left: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  max-width: 150px;
+  opacity: 1;
+  transform: translateX(0);
+  transition:
+    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1) 50ms,
+    max-width 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin-left 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1) 30ms;
 }
 
 .sidebar nav button:active {
@@ -354,6 +395,14 @@ body:has(.app-shell) {
   display: grid;
   place-items: center;
   border-radius: 999px;
+  overflow: hidden;
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    opacity 160ms var(--ease-out) 60ms,
+    transform 200ms var(--ease-out) 60ms,
+    max-width 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    padding 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .sidebar-bottom {
@@ -366,13 +415,13 @@ body:has(.app-shell) {
 }
 
 .monitor {
-  padding: 10px 11px;
+  padding: 9px 8px;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
   display: flex;
-  gap: 10px;
   align-items: center;
+  overflow: hidden;
 }
 
 .monitor.paused {
@@ -410,8 +459,18 @@ body:has(.app-shell) {
 .monitor div,
 .profile div {
   min-width: 0;
+  margin-left: 10px;
+  max-width: 150px;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+  opacity: 1;
+  transform: translateX(0);
+  transition:
+    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1) 50ms,
+    max-width 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin-left 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1) 30ms;
 }
 
 .monitor b,
@@ -441,8 +500,8 @@ body:has(.app-shell) {
   border-radius: 10px;
   display: flex;
   align-items: center;
-  padding: 8px;
-  gap: 10px;
+  padding: 5px;
+  overflow: hidden;
   transition: background-color 150ms var(--ease-out);
 }
 
@@ -468,33 +527,65 @@ body:has(.app-shell) {
 
 .profile svg {
   margin-left: auto;
+  flex: 0 0 14px;
   color: var(--text-muted);
+  opacity: 1;
+  transition:
+    opacity 160ms var(--ease-out) 60ms,
+    max-width 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .sidebar.collapsed {
   width: 72px;
   flex-basis: 72px;
-  padding-left: 10px;
-  padding-right: 10px;
 }
 
-.sidebar.collapsed .brand-identity,
-.sidebar.collapsed .nav-group-label,
-.sidebar.collapsed nav span,
-.sidebar.collapsed nav em,
+.sidebar.collapsed nav {
+  gap: 8px;
+}
+
+.sidebar.collapsed .brand-identity {
+  opacity: 0;
+  transform: translateX(-10px);
+  pointer-events: none;
+  transition-delay: 0ms;
+}
+
+.sidebar.collapsed .nav-group-label {
+  opacity: 0;
+  max-height: 0;
+  padding-bottom: 0;
+  transform: translateX(-6px);
+  pointer-events: none;
+  transition-delay: 0ms;
+}
+
+.sidebar.collapsed nav button span,
 .sidebar.collapsed .monitor div,
-.sidebar.collapsed .profile div,
-.sidebar.collapsed .profile svg {
-  display: none;
+.sidebar.collapsed .profile div {
+  opacity: 0;
+  max-width: 0;
+  margin-left: 0;
+  transform: translateX(-6px);
+  pointer-events: none;
+  transition-delay: 0ms;
 }
 
-.sidebar.collapsed .brand,
-.sidebar.collapsed nav button,
-.sidebar.collapsed .monitor,
-.sidebar.collapsed .profile {
-  justify-content: center;
-  padding-left: 0;
-  padding-right: 0;
+.sidebar.collapsed nav em {
+  opacity: 0;
+  max-width: 0;
+  min-width: 0;
+  padding: 0;
+  transform: scale(0.7);
+  pointer-events: none;
+  transition-delay: 0ms;
+}
+
+.sidebar.collapsed .profile svg {
+  opacity: 0;
+  max-width: 0;
+  pointer-events: none;
+  transition-delay: 0ms;
 }
 
 /* ============================================================================
@@ -1060,7 +1151,7 @@ body:has(.app-shell) {
 .chart-toolbar {
   margin-top: 16px;
   display: flex;
-  align-items: baseline;
+  align-items: flex-end;
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
@@ -1074,10 +1165,11 @@ body:has(.app-shell) {
 }
 
 .chart-value strong {
-  font-size: 1.625rem;
+  font-size: 1.75rem;
   font-weight: 600;
-  letter-spacing: -0.03em;
+  letter-spacing: -0.035em;
   color: var(--text-primary);
+  line-height: 1.1;
 }
 
 .chart-value span {
@@ -1091,79 +1183,209 @@ body:has(.app-shell) {
 }
 
 .chart-presets {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--bg-surface-muted);
+  border: 1px solid var(--border-subtle);
 }
 
 .chart-presets button {
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
+  border: 0;
+  background: transparent;
   color: var(--text-secondary);
-  border-radius: 7px;
-  padding: 3px 8px;
+  border-radius: 6px;
+  padding: 4px 9px;
   font-size: 11.5px;
   font-weight: 500;
   transition:
-    background-color 140ms var(--ease-out),
-    color 140ms var(--ease-out),
-    border-color 140ms var(--ease-out);
+    background-color 150ms var(--ease-out),
+    color 150ms var(--ease-out),
+    box-shadow 150ms var(--ease-out);
 }
 
 .chart-presets button.active {
-  background: var(--bg-ink);
-  border-color: var(--bg-ink);
-  color: #fff;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-weight: 600;
+  box-shadow: var(--shadow-xs);
 }
 
-.chart {
-  height: 224px;
+.chart-shell {
   position: relative;
-  margin: 14px 0 0 46px;
-  background: repeating-linear-gradient(
-    to bottom,
-    var(--border-subtle) 0,
-    var(--border-subtle) 1px,
-    transparent 1px,
-    transparent 25%
-  );
+  margin-top: 18px;
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  column-gap: 10px;
 }
 
-.chart svg {
+.ylabels {
+  height: 204px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: right;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 0;
+  user-select: none;
+}
+
+.chart-stage {
+  position: relative;
+  min-width: 0;
+}
+
+.chart-canvas {
+  position: relative;
+  height: 204px;
   width: 100%;
-  height: calc(100% - 24px);
-  overflow: visible;
-  display: block;
+  cursor: crosshair;
+  touch-action: pan-y;
 }
 
-.chart .area {
+.chart-canvas svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+}
+
+.chart-gridline {
+  stroke: var(--border-subtle);
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+}
+
+.chart-baseline {
+  stroke: var(--border-subtle);
+  stroke-width: 1;
+}
+
+@keyframes ulysses-chart-fade {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.chart-series {
+  animation: ulysses-chart-fade 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.chart-area {
   fill: url(#ulysses-fill);
 }
 
-.chart .line {
+.chart-line {
   fill: none;
   stroke: var(--accent);
-  stroke-width: 2.5;
+  stroke-width: 2.25;
   stroke-linecap: round;
   stroke-linejoin: round;
-  vector-effect: non-scaling-stroke;
 }
 
-.chart .line-projected {
+.chart-line.projected {
+  stroke: var(--success);
   stroke-dasharray: 6 5;
 }
 
-.chart-point {
+.chart-crosshair {
+  stroke: rgba(17, 22, 24, 0.22);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  pointer-events: none;
+}
+
+.chart-dot {
   fill: var(--bg-surface);
   stroke: var(--accent);
+  stroke-width: 2;
+  transition:
+    r 160ms var(--ease-out),
+    stroke-width 160ms var(--ease-out);
+}
+
+.chart-dot.projected {
+  stroke: var(--success);
+}
+
+.chart-dot-halo {
+  fill: rgba(200, 90, 63, 0.16);
+  pointer-events: none;
+}
+
+.chart-dot-halo.projected {
+  fill: rgba(26, 116, 75, 0.16);
+}
+
+.chart-dot-active {
+  fill: var(--accent);
+  stroke: var(--bg-surface);
   stroke-width: 2.5;
-  cursor: pointer;
-  transition: r 140ms var(--ease-out);
+  pointer-events: none;
+}
+
+.chart-dot-active.projected {
+  fill: var(--success);
+}
+
+.chart-floating-tip {
+  position: absolute;
+  top: 0;
+  transform: translate(-50%, calc(-100% - 12px));
+  background: var(--bg-ink);
+  color: #fff;
+  padding: 7px 11px;
+  border-radius: 10px;
+  font-size: 11.5px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  pointer-events: none;
+  white-space: nowrap;
+  box-shadow: var(--shadow-md);
+  z-index: 4;
+  transition:
+    left 110ms cubic-bezier(0.22, 1, 0.36, 1),
+    top 110ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 140ms var(--ease-out);
+}
+
+.chart-floating-tip-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.chart-floating-tip b {
+  font-size: 13px;
+  font-weight: 600;
+  color: #fff;
+}
+
+.chart-floating-tip em {
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 600;
+  color: #7dd9a8;
+}
+
+.chart-floating-tip span {
+  font-size: 10.5px;
+  color: #a8b1b6;
 }
 
 .chart-empty-overlay {
   position: absolute;
-  inset: 0 0 24px 0;
+  inset: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1174,7 +1396,7 @@ body:has(.app-shell) {
   background: linear-gradient(
     to bottom,
     rgba(255, 255, 255, 0.72),
-    rgba(255, 255, 255, 0.92)
+    rgba(255, 255, 255, 0.94)
   );
   border-radius: 10px;
 }
@@ -1190,48 +1412,14 @@ body:has(.app-shell) {
   color: var(--text-secondary);
 }
 
-.chart-tooltip {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  background: var(--bg-ink);
-  color: #fff;
-  padding: 6px 10px;
-  border-radius: 8px;
-  font-size: 11.5px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  pointer-events: none;
-  box-shadow: var(--shadow-sm);
-}
-
-.chart-tooltip span {
-  color: #b4bcc0;
-}
-
-.ylabels {
-  position: absolute;
-  left: -46px;
-  top: -6px;
-  bottom: 24px;
-  width: 40px;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  text-align: right;
-  color: var(--text-muted);
-  font-size: 10.5px;
-  font-variant-numeric: tabular-nums;
-}
-
 .xlabels {
   display: flex;
   justify-content: space-between;
+  margin-top: 8px;
   color: var(--text-muted);
-  font-size: 10.5px;
-  margin-top: 6px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
+  user-select: none;
 }
 
 .goal-card {
