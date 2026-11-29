@@ -17,10 +17,47 @@ const jetbrainsMono = JetBrains_Mono({
   display: "swap",
 });
 
+const SITE_URL =
+  process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") ||
+  "https://soldevs-three.vercel.app";
+
+const SITE_TITLE = "Ulysses — Auto-Save Stablecoin Vault on Solana";
+const SITE_DESCRIPTION =
+  "Automatically save a percentage of every Solana transaction into USDC, USDT, or PYUSD with daily spending limits.";
+
 export const metadata: Metadata = {
-  title: "Ulysses by SolDevs — Auto-Save Stablecoin Vault on Solana",
-  description:
-    "Behavioural auto-savings on Solana Devnet: automatically save a predefined percentage of every transaction into your chosen stablecoin with an onchain Rust firewall and AI coach.",
+  metadataBase: new URL(SITE_URL),
+  title: SITE_TITLE,
+  description: SITE_DESCRIPTION,
+  applicationName: "Ulysses by SolDevs",
+  alternates: {
+    canonical: "/",
+  },
+  icons: {
+    icon: [{ url: "/icon.png", type: "image/png" }],
+    apple: [{ url: "/icon.png", type: "image/png" }],
+  },
+  openGraph: {
+    type: "website",
+    url: SITE_URL,
+    siteName: "Ulysses by SolDevs",
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    images: [
+      {
+        url: "/og-image.png",
+        width: 1200,
+        height: 630,
+        alt: "Ulysses — Build a better savings habit on Solana",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    images: ["/og-image.png"],
+  },
 };
 
 export const viewport: Viewport = {
