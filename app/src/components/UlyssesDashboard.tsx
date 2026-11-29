@@ -11,7 +11,6 @@ import {
   TransactionMessage,
 } from "@solana/web3.js";
 import {
-  AUTOSAVE_PROGRAM_ID,
   DEFAULT_SWEEPER_PUBKEY,
   DEVNET_STABLECOINS,
   type StablecoinOption,
@@ -323,13 +322,6 @@ export function UlyssesDashboard({
 
   // Action busy flags
   const [txBusy, setTxBusy] = useState(false);
-  const [faucetBusy, setFaucetBusy] = useState(false);
-  const [webhookBusy, setWebhookBusy] = useState(false);
-  const [webhookStatus, setWebhookStatus] = useState<{
-    connected: boolean;
-    watching: boolean;
-    watchedCount: number;
-  } | null>(null);
 
   // Send & Save state
   const [sendAsset, setSendAsset] = useState<"STABLE" | "SOL">("STABLE");
@@ -373,23 +365,19 @@ export function UlyssesDashboard({
     }[]
   >([]);
 
-  // Settings tab
-  const [settingsTab, setSettingsTab] = useState<
-    "wallet" | "security" | "lab" | "inspector"
-  >("wallet");
-
   // Close overlays cleanly with Escape
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        if (rateModalOpen) setRateModalOpen(false);
+        if (planModalOpen) setPlanModalOpen(false);
+        else if (rateModalOpen) setRateModalOpen(false);
         else if (selectedTx) setSelectedTx(null);
         else if (mobileOpen) setMobileOpen(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [rateModalOpen, selectedTx, mobileOpen]);
+  }, [planModalOpen, rateModalOpen, selectedTx, mobileOpen]);
 
   const pushToast = useCallback(
     (
@@ -926,121 +914,6 @@ export function UlyssesDashboard({
     scheduleBackgroundReconcile,
   ]);
 
-  const refreshWebhookStatus = useCallback(async () => {
-    if (!publicKey) {
-      setWebhookStatus(null);
-      return;
-    }
-    try {
-      const res = await fetch(
-        `/api/webhooks/helius/register?wallet=${encodeURIComponent(publicKey.toBase58())}`
-      );
-      if (!res.ok) return;
-      const data = await res.json();
-      setWebhookStatus({
-        connected: Boolean(data.connected),
-        watching: Boolean(data.watching),
-        watchedCount: Number(data.watchedCount ?? 0),
-      });
-    } catch {
-      // Non-blocking status check
-    }
-  }, [publicKey]);
-
-  useEffect(() => {
-    refreshWebhookStatus();
-  }, [refreshWebhookStatus]);
-
-  const handleRegisterWebhook = async () => {
-    if (!publicKey) return;
-    setWebhookBusy(true);
-    try {
-      const res = await fetch("/api/webhooks/helius/register", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ walletAddress: publicKey.toBase58() }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.details || data.error);
-      setWebhookStatus({
-        connected: Boolean(data.connected),
-        watching: Boolean(data.watching),
-        watchedCount: Number(data.watchedCount ?? 0),
-      });
-      pushToast(
-        data.alreadyRegistered
-          ? "Helius Webhook Already Watching"
-          : "Wallet Enrolled in Helius Webhook",
-        `Devnet outgoing transfers for ${shortAddr(publicKey.toBase58())} are now monitored in real time.`
-      );
-    } catch (err) {
-      pushToast(
-        "Helius webhook enrollment failed",
-        err instanceof Error ? err.message : String(err),
-        "error"
-      );
-    } finally {
-      setWebhookBusy(false);
-    }
-  };
-
-  const handleAuthorizeRelayer = async () => {
-    if (!publicKey || !vault || !DEFAULT_SWEEPER_PUBKEY) return;
-    const sweeperPk = DEFAULT_SWEEPER_PUBKEY;
-    setTxBusy(true);
-    try {
-      const tx = await buildUpdateRulesTx(connection, {
-        owner: publicKey,
-        sweeperAuthority: sweeperPk,
-      });
-      const sig = await sendTransaction(tx, connection);
-
-      // Instant optimistic update
-      const prevSummary = summary;
-      setSummary((prev) =>
-        prev && prev.vault
-          ? {
-              ...prev,
-              vault: {
-                ...prev.vault,
-                sweeperAuthority: sweeperPk,
-              },
-            }
-          : prev
-      );
-      pushToast(
-        "Auto-Save Relayer Authorized",
-        "Automatic background savings are now enabled for your wallet.",
-        "success",
-        sig
-      );
-      setTxBusy(false);
-
-      void (async () => {
-        try {
-          await connection.confirmTransaction(sig, "confirmed");
-          scheduleBackgroundReconcile([500, 3000]);
-        } catch (err) {
-          setSummary(prevSummary);
-          pushToast(
-            "Authorization failed to confirm",
-            err instanceof Error ? err.message : String(err),
-            "error"
-          );
-          void refreshOnchainState({ silent: true });
-        }
-      })();
-    } catch (err) {
-      pushToast(
-        "Authorization failed",
-        err instanceof Error ? err.message : String(err),
-        "error"
-      );
-    } finally {
-      setTxBusy(false);
-    }
-  };
-
   const activeCoin: StablecoinOption = useMemo(() => {
     const mintStr = summary?.vault?.targetStablecoinMint.toBase58();
     return (
@@ -1242,62 +1115,6 @@ export function UlyssesDashboard({
     const data = await res.json();
     if (!res.ok) throw new Error(data.details || data.error);
     return data as SimVerdict;
-  };
-
-  const handleFaucet = async (symbol: "USDC" | "USDT") => {
-    if (!publicKey) return;
-    const prevSummary = summary;
-    setFaucetBusy(true);
-
-    // Optimistic balance update for active coin
-    if (symbol === activeCoin.symbol) {
-      setSummary((prev) =>
-        prev
-          ? {
-              ...prev,
-              ownerTokenBalanceUi: prev.ownerTokenBalanceUi + 500,
-              ownerTokenBalanceRaw:
-                prev.ownerTokenBalanceRaw + BigInt(500 * 10 ** prev.decimals),
-            }
-          : prev
-      );
-    }
-    pushToast(
-      `Minting 500 ${symbol}…`,
-      "Your balance has been updated and is confirming in the background.",
-      "info"
-    );
-    setFaucetBusy(false);
-
-    void (async () => {
-      try {
-        const res = await fetch("/api/faucet", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            walletAddress: publicKey.toBase58(),
-            symbol,
-            amount: 500,
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.details || data.error);
-        pushToast(
-          `Minted 500 ${symbol}`,
-          "Test funds confirmed in your connected wallet.",
-          "success",
-          data.signature
-        );
-        scheduleBackgroundReconcile([500, 3000]);
-      } catch (err) {
-        setSummary(prevSummary);
-        pushToast(
-          "Faucet request failed",
-          err instanceof Error ? err.message : String(err),
-          "error"
-        );
-      }
-    })();
   };
 
   const handleSplitSend = async () => {
@@ -2282,8 +2099,9 @@ export function UlyssesDashboard({
           <button
             type="button"
             className="profile"
-            onClick={() => setPage("Settings")}
-            aria-label="Open wallet settings"
+            onClick={() => setVisible(true)}
+            aria-label="Switch connected wallet"
+            title="Switch wallet"
           >
             <span>{publicKey ? publicKey.toBase58().slice(0, 2) : "SD"}</span>
             <div>
@@ -2369,7 +2187,7 @@ export function UlyssesDashboard({
                 {isPaused ? "Resume Savings" : "Pause Savings"}
               </Button>
             )}
-            {page === "Notifications" && (
+            {page === "Notifications" && unreadCount > 0 && (
               <Button
                 variant="secondary"
                 size="sm"
@@ -4061,287 +3879,165 @@ export function UlyssesDashboard({
           {page === "Notifications" && (
             <>
               <Card className="notice-list">
-                {notices.map((n) => (
-                  <div
-                    className={`notice-row ${n.unread ? "unread" : ""}`}
-                    key={n.id}
-                  >
-                    <span className={`notice-icon ${n.tone}`} aria-hidden="true">
-                      <Icon name={n.icon} size={16} />
+                {notices.length === 0 ? (
+                  <div className="empty-state">
+                    <span className="empty-state-icon" aria-hidden="true">
+                      <Icon name="bell" size={20} />
                     </span>
-                    <div>
-                      <b>{n.title}</b>
-                      <p>{n.body}</p>
-                      <small>{n.time}</small>
-                    </div>
-                    {n.unread && (
-                      <i className="unread-dot" aria-label="Unread" />
-                    )}
+                    <b>No notifications yet</b>
+                    <p>
+                      Auto-save confirmations, transfers, and account updates
+                      will show up here automatically.
+                    </p>
                   </div>
-                ))}
+                ) : (
+                  notices.map((n) => (
+                    <div
+                      className={`notice-row ${n.unread ? "unread" : ""}`}
+                      key={n.id}
+                    >
+                      <span
+                        className={`notice-icon ${n.tone}`}
+                        aria-hidden="true"
+                      >
+                        <Icon name={n.icon} size={16} />
+                      </span>
+                      <div>
+                        <b>{n.title}</b>
+                        <p>{n.body}</p>
+                        <small>{n.time}</small>
+                      </div>
+                      {n.unread && (
+                        <i className="unread-dot" aria-label="Unread" />
+                      )}
+                    </div>
+                  ))
+                )}
               </Card>
             </>
           )}
 
-          {/* 9. SETTINGS */}
+          {/* 9. SETTINGS (WALLET) */}
           {page === "Settings" && (
             <>
-              <div className="settings-layout">
-                <aside className="settings-nav" aria-label="Settings sections">
-                  {(
-                    [
-                      ["wallet", "Wallet", "wallet"],
-                      ["security", "Security & Firewall", "shield"],
-                      ["lab", "Mode & Demo Lab", "spark"],
-                      ["inspector", "Onchain Inspector", "info"],
-                    ] as const
-                  ).map(([slug, label, icon]) => (
-                    <button
-                      key={slug}
-                      type="button"
-                      className={settingsTab === slug ? "active" : ""}
-                      onClick={() => setSettingsTab(slug)}
-                    >
-                      <Icon name={icon} size={15} />
-                      <span>{label}</span>
-                    </button>
-                  ))}
-                </aside>
+              <div className="two-col">
+                <Card>
+                  <div className="card-head">
+                    <div>
+                      <h2>Connected Wallet</h2>
+                      <p>Your active Solana wallet and balances</p>
+                    </div>
+                    <Status tone={connected ? "green" : "gray"}>
+                      {connected ? "Connected" : "Disconnected"}
+                    </Status>
+                  </div>
 
-                <div>
-                  {settingsTab === "wallet" && (
-                    <Card>
-                      <div className="card-head">
-                        <div>
-                          <h2>Connected Wallet</h2>
-                          <p>Non-custodial Solana Devnet connection</p>
-                        </div>
-                        <Status tone={connected ? "green" : "gray"}>
-                          {connected ? "Connected" : "Disconnected"}
-                        </Status>
-                      </div>
-                      <dl className="info-list">
-                        <div>
-                          <dt>Public address</dt>
-                          <dd className="mono">
-                            {publicKey?.toBase58() ?? "Not connected"}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt>Program ID</dt>
-                          <dd className="mono">
-                            {AUTOSAVE_PROGRAM_ID.toBase58()}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt>Network</dt>
-                          <dd>Solana Devnet (Helius RPC)</dd>
-                        </div>
-                      </dl>
-                      <div className="danger-zone">
-                        <div>
-                          <b>Wallet Session</b>
-                          <p>Disconnect or re-run the onboarding wizard.</p>
-                        </div>
-                        <div style={{ display: "flex", gap: 8 }}>
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={onOpenOnboarding}
+                  <dl className="info-list">
+                    <div>
+                      <dt>Wallet provider</dt>
+                      <dd>{wallet?.adapter.name ?? "Solana Wallet"}</dd>
+                    </div>
+                    <div>
+                      <dt>Wallet address</dt>
+                      <dd className="mono" style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                        <span>{shortAddr(publicKey?.toBase58())}</span>
+                        {publicKey && (
+                          <button
+                            type="button"
+                            className="icon-copy-btn"
+                            aria-label="Copy wallet address"
+                            onClick={() => {
+                              navigator.clipboard.writeText(
+                                publicKey.toBase58()
+                              );
+                              pushToast(
+                                "Copied",
+                                "Wallet address copied to clipboard.",
+                                "info"
+                              );
+                            }}
                           >
-                            Onboarding Wizard
-                          </Button>
-                          {connected && (
-                            <Button
-                              variant="danger"
-                              size="sm"
-                              onClick={() => void onDisconnectWallet()}
-                            >
-                              Disconnect
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                    </Card>
-                  )}
-
-                  {settingsTab === "security" && (
-                    <Card>
-                      <div className="card-head">
-                        <div>
-                          <h2>Security &amp; Permissions</h2>
-                          <p>Enforced by your Rust program onchain</p>
-                        </div>
-                        <Status tone={isPaused ? "red" : "green"}>
-                          {isPaused ? "Paused" : "Protected"}
-                        </Status>
-                      </div>
-                      <div className="permission">
-                        <div>
-                          <b>Emergency Pause Switch</b>
-                          <p>
-                            Blocks all split-sends, sweeps, and withdrawals
-                            onchain.
-                          </p>
-                        </div>
-                        <Button
-                          variant={isPaused ? "primary" : "danger"}
-                          size="sm"
-                          disabled={txBusy || !vault}
-                          onClick={handleTogglePause}
-                        >
-                          {isPaused ? "Resume" : "Pause Vault"}
-                        </Button>
-                      </div>
-                      <div className="permission">
-                        <div>
-                          <b>SPL Token Auto-Save Delegation</b>
-                          <p className="tnum">
-                            Remaining allowance: {formatUsd(delegatedUi)}{" "}
-                            {activeCoin.symbol}
-                          </p>
-                        </div>
-                        <Button
-                          variant="danger"
-                          size="sm"
-                          disabled={txBusy || delegatedUi <= 0}
-                          onClick={handleRevokeDelegate}
-                        >
-                          Revoke Delegation
-                        </Button>
-                      </div>
-                      <div className="permission">
-                        <div>
-                          <b>Helius Background Auto-Save</b>
-                          <p>
-                            {webhookStatus?.connected && webhookStatus.watching
-                              ? "Webhook is watching your Devnet wallet for outgoing transfers."
-                              : "Enroll your wallet so external transfers trigger auto-save."}
-                          </p>
-                        </div>
-                        <div style={{ display: "flex", gap: 8 }}>
-                          {webhookStatus?.connected && !webhookStatus.watching ? (
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              disabled={webhookBusy || !publicKey}
-                              onClick={handleRegisterWebhook}
-                            >
-                              {webhookBusy ? "Enrolling…" : "Watch Wallet"}
-                            </Button>
-                          ) : (
-                            <Status tone="green">Watching</Status>
-                          )}
-                          {DEFAULT_SWEEPER_PUBKEY &&
-                            vault &&
-                            !vault.sweeperAuthority.equals(
-                              DEFAULT_SWEEPER_PUBKEY
-                            ) && (
-                              <Button
-                                variant="secondary"
-                                size="sm"
-                                disabled={txBusy}
-                                onClick={handleAuthorizeRelayer}
-                              >
-                                {txBusy ? "Authorizing…" : "Authorize Relayer"}
-                              </Button>
-                            )}
-                        </div>
-                      </div>
-                    </Card>
-                  )}
-
-                  {settingsTab === "lab" && (
-                    <Card>
-                      <div className="card-head">
-                        <div>
-                          <h2>Mode &amp; Hackathon Demo Lab</h2>
-                          <p>
-                            Switch display mode or mint Devnet test stablecoins
-                          </p>
-                        </div>
-                      </div>
-                      <div className="mode-grid" style={{ marginTop: 18 }}>
-                        <button
-                          type="button"
-                          className={`mode-card ${mode === "Flexible" ? "selected" : ""}`}
-                          onClick={() => setMode("Flexible")}
-                        >
-                          <b>Flexible Savings</b>
-                          <p>Open withdrawals under daily spending cap.</p>
-                        </button>
-                        <button
-                          type="button"
-                          className={`mode-card ${mode === "Target" ? "selected" : ""}`}
-                          onClick={() => setMode("Target")}
-                        >
-                          <b>Target Savings</b>
-                          <p>
-                            Goal progress ring toward{" "}
-                            {formatUsdWhole(targetAmount)}.
-                          </p>
-                        </button>
-                      </div>
-                      <div style={{ display: "flex", gap: 10, marginTop: 18 }}>
-                        <Button
-                          disabled={faucetBusy || !connected}
-                          onClick={() => handleFaucet("USDC")}
-                        >
-                          {faucetBusy ? "Minting…" : "Mint 500 Devnet USDC"}
-                        </Button>
-                        <Button
-                          variant="secondary"
-                          disabled={faucetBusy || !connected}
-                          onClick={() => handleFaucet("USDT")}
-                        >
-                          Mint 500 Devnet USDT
-                        </Button>
-                      </div>
-                    </Card>
-                  )}
-
-                  {settingsTab === "inspector" && (
-                    <Card>
-                      <div className="card-head">
-                        <div>
-                          <h2>Raw Onchain VaultConfig Inspector</h2>
-                          <p>Live decoded PDA state from Solana Devnet</p>
-                        </div>
-                      </div>
-                      <pre
-                        style={{
-                          marginTop: 14,
-                          padding: 16,
-                          borderRadius: 12,
-                          background: "var(--bg-ink)",
-                          color: "#e6eaec",
-                          fontSize: 12,
-                          lineHeight: 1.55,
-                          overflow: "auto",
-                        }}
-                      >
-                        {JSON.stringify(
-                          vault
-                            ? {
-                                address: vault.address.toBase58(),
-                                owner: vault.owner.toBase58(),
-                                targetStablecoinMint:
-                                  vault.targetStablecoinMint.toBase58(),
-                                savingsBps: vault.savingsBps,
-                                dailyLimit: vault.dailyLimit.toString(),
-                                spentToday: vault.spentToday.toString(),
-                                totalSaved: vault.totalSaved.toString(),
-                                savedTxCount: vault.savedTxCount,
-                                isPaused: vault.isPaused,
-                              }
-                            : { status: "VaultConfig PDA not initialized" },
-                          null,
-                          2
+                            <Icon name="copy" size={13} />
+                          </button>
                         )}
-                      </pre>
-                    </Card>
-                  )}
-                </div>
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>SOL balance</dt>
+                      <dd className="tnum">{solBalance.toFixed(4)} SOL</dd>
+                    </div>
+                    <div>
+                      <dt>{activeCoin.symbol} balance</dt>
+                      <dd className="tnum">
+                        {formatUsd(ownerBalanceUi)} {activeCoin.symbol}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Total saved</dt>
+                      <dd className="tnum">
+                        {formatUsd(vaultBalanceUi)} {activeCoin.symbol}
+                      </dd>
+                    </div>
+                  </dl>
+                </Card>
+
+                <Card>
+                  <div className="card-head">
+                    <div>
+                      <h2>Wallet Session</h2>
+                      <p>Switch wallets, run setup, or disconnect</p>
+                    </div>
+                  </div>
+
+                  <div className="session-list">
+                    <div className="session-row">
+                      <div>
+                        <b>Switch Wallet</b>
+                        <p>Connect a different Phantom or Solana wallet.</p>
+                      </div>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        icon="wallet"
+                        onClick={() => setVisible(true)}
+                      >
+                        Switch
+                      </Button>
+                    </div>
+
+                    <div className="session-row">
+                      <div>
+                        <b>Savings Setup</b>
+                        <p>Review or configure your savings setup again.</p>
+                      </div>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={onOpenOnboarding}
+                      >
+                        Open Setup
+                      </Button>
+                    </div>
+
+                    <div className="session-row">
+                      <div>
+                        <b>Disconnect Wallet</b>
+                        <p>
+                          Sign out of this wallet and return to the welcome
+                          screen.
+                        </p>
+                      </div>
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        disabled={!connected}
+                        onClick={() => void onDisconnectWallet()}
+                      >
+                        Disconnect
+                      </Button>
+                    </div>
+                  </div>
+                </Card>
               </div>
             </>
           )}
@@ -4706,12 +4402,6 @@ export function UlyssesDashboard({
               <div>
                 <dt>Network</dt>
                 <dd>Solana Devnet</dd>
-              </div>
-              <div>
-                <dt>Program</dt>
-                <dd className="mono">
-                  {shortAddr(AUTOSAVE_PROGRAM_ID.toBase58())}
-                </dd>
               </div>
             </dl>
 

@@ -489,40 +489,50 @@ export function UlyssesOnboarding({
                     </div>
                   </dl>
 
-                  <div
-                    className={`notice ${stablecoinBalance > 0 ? "success-notice" : ""}`}
-                    style={{ alignItems: "center" }}
-                  >
-                    <Icon name={stablecoinBalance > 0 ? "check" : "shield"} />
-                    <div style={{ flex: 1 }}>
-                      <b>
-                        {stablecoinBalance > 0
-                          ? "Stablecoin balance verified"
-                          : "Stablecoin required before continuing"}
-                      </b>
-                      <p>
-                        {stablecoinBalance > 0
-                          ? "Your wallet holds stablecoins so Ulysses can automatically save even when you spend SOL or other tokens."
-                          : "Hold USDC or USDT in your wallet so Ulysses can automatically set aside your savings percentage on SOL and other wallet transactions."}
-                      </p>
+                  {stablecoinBalance > 0 ? (
+                    <div
+                      className="notice success-notice"
+                      style={{ alignItems: "center" }}
+                    >
+                      <Icon name="check" />
+                      <div style={{ flex: 1 }}>
+                        <b>Stablecoin balance verified</b>
+                        <p>
+                          Your wallet holds {formatUsd(stablecoinBalance)} in
+                          stablecoins so Ulysses can automatically save even
+                          when you spend SOL or other tokens.
+                        </p>
+                      </div>
                     </div>
-                    <div style={{ display: "flex", gap: 6 }}>
-                      <Button
-                        variant={stablecoinBalance > 0 ? "secondary" : "primary"}
-                        disabled={faucetBusy}
-                        onClick={() => requestFaucet("USDC")}
-                      >
-                        {faucetBusy ? "Adding…" : "+500 USDC"}
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        disabled={faucetBusy}
-                        onClick={() => requestFaucet("USDT")}
-                      >
-                        +500 USDT
-                      </Button>
+                  ) : (
+                    <div className="notice" style={{ alignItems: "center" }}>
+                      <Icon name="shield" />
+                      <div style={{ flex: 1 }}>
+                        <b>Stablecoin required before continuing</b>
+                        <p>
+                          Hold USDC or USDT in your wallet so Ulysses can
+                          automatically set aside your savings percentage on SOL
+                          and other wallet transactions.
+                        </p>
+                      </div>
+                      <div style={{ display: "flex", gap: 6 }}>
+                        <Button
+                          variant="primary"
+                          disabled={faucetBusy}
+                          onClick={() => requestFaucet("USDC")}
+                        >
+                          {faucetBusy ? "Adding…" : "+500 USDC"}
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          disabled={faucetBusy}
+                          onClick={() => requestFaucet("USDT")}
+                        >
+                          +500 USDT
+                        </Button>
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </>
               )}
 
@@ -885,7 +895,7 @@ export function UlyssesOnboarding({
                 </div>
                 <div>
                   <dt>One-time network fee</dt>
-                  <dd className="tnum">~0.004 SOL (refundable rent)</dd>
+                  <dd className="tnum">~0.003 SOL (Solana account setup)</dd>
                 </div>
               </dl>
 
@@ -895,9 +905,9 @@ export function UlyssesOnboarding({
                   <div style={{ flex: 1 }}>
                     <b>Small SOL balance needed for network fee</b>
                     <p>
-                      Solana charges a tiny one-time refundable fee (~0.004 SOL)
+                      Solana requires a small one-time network fee (~0.003 SOL)
                       to create your savings account. Your {selectedCoin.symbol}{" "}
-                      is not touched. Add free test SOL below to continue.
+                      is not touched. Add test SOL to continue.
                     </p>
                   </div>
                   <Button
@@ -914,8 +924,9 @@ export function UlyssesOnboarding({
                   <div>
                     <b>Why Phantom asks for approval</b>
                     <p>
-                      Creating your private savings account requires a tiny
-                      one-time Solana network deposit (~0.004 SOL). None of your{" "}
+                      Creating your private savings account requires a small
+                      one-time Solana network fee (~0.003 SOL, shown as the
+                      exact SOL amount in Phantom). None of your{" "}
                       {selectedCoin.symbol} or savings are taken — your keys
                       always stay in your wallet.
                     </p>

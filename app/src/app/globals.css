@@ -218,13 +218,12 @@ body:has(.app-shell) {
   display: flex;
   align-items: center;
   height: 36px;
-  padding: 0 11px;
+  padding: 0 8px;
   letter-spacing: 0.09em;
   font-size: 14px;
   font-weight: 700;
   color: var(--text-primary);
   overflow: hidden;
-  transition: height 320ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .brand-identity {
@@ -250,7 +249,7 @@ body:has(.app-shell) {
 
 .sidebar-toggle {
   position: absolute;
-  right: 7px;
+  right: 4px;
   top: 3px;
   width: 30px;
   height: 30px;
@@ -262,14 +261,18 @@ body:has(.app-shell) {
   display: grid;
   place-items: center;
   transition:
-    top 320ms cubic-bezier(0.22, 1, 0.36, 1),
     background-color 160ms var(--ease-out),
     color 160ms var(--ease-out),
     transform 160ms var(--ease-out);
 }
 
-.sidebar-toggle:focus:not(:focus-visible) {
+.sidebar-toggle:focus {
   outline: none;
+}
+
+.sidebar-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .sidebar-toggle:active {
@@ -351,6 +354,7 @@ body:has(.app-shell) {
     background-color 150ms var(--ease-out),
     color 150ms var(--ease-out),
     border-color 150ms var(--ease-out),
+    padding 340ms cubic-bezier(0.22, 1, 0.36, 1),
     transform 120ms var(--ease-out);
 }
 
@@ -516,7 +520,9 @@ body:has(.app-shell) {
   align-items: center;
   padding: 5px;
   overflow: hidden;
-  transition: background-color 150ms var(--ease-out);
+  transition:
+    background-color 150ms var(--ease-out),
+    padding 340ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -550,13 +556,8 @@ body:has(.app-shell) {
 }
 
 .sidebar.collapsed {
-  width: 72px;
-  flex-basis: 72px;
-}
-
-.sidebar.collapsed .brand {
-  height: 76px;
-  align-items: flex-start;
+  width: 88px;
+  flex-basis: 88px;
 }
 
 .sidebar.collapsed .brand-identity b {
@@ -568,8 +569,14 @@ body:has(.app-shell) {
   transition-delay: 0ms;
 }
 
-.sidebar.collapsed .sidebar-toggle {
-  top: 42px;
+.sidebar.collapsed nav button {
+  padding-left: 21px;
+  padding-right: 21px;
+}
+
+.sidebar.collapsed .profile {
+  padding-left: 14px;
+  padding-right: 14px;
 }
 
 .sidebar.collapsed nav {
@@ -2743,6 +2750,93 @@ body:has(.app-shell) {
   margin-top: 6px;
   font-size: 11.5px;
   font-weight: 400;
+  color: var(--text-muted);
+}
+
+.empty-state {
+  padding: 48px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+}
+
+.empty-state-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--bg-surface-muted);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  display: grid;
+  place-items: center;
+  margin-bottom: 4px;
+}
+
+.empty-state b {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.empty-state p {
+  margin: 0;
+  max-width: 340px;
+  font-size: 13px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.icon-copy-btn {
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  display: grid;
+  place-items: center;
+  transition:
+    background-color 140ms var(--ease-out),
+    color 140ms var(--ease-out);
+}
+
+.icon-copy-btn:hover {
+  background: var(--bg-surface-muted);
+  color: var(--text-primary);
+}
+
+.session-list {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+}
+
+.session-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 15px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.session-row:last-child {
+  padding-bottom: 2px;
+}
+
+.session-row b {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.session-row p {
+  margin: 3px 0 0;
+  font-size: 12.5px;
   color: var(--text-muted);
 }
 
