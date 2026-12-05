@@ -19,7 +19,7 @@
     "@solana/web3.js": "^1.98.2",
     "@supabase/supabase-js": "^2.119.2",
     "@vercel/functions": "^3.11.4",
-    "lucide-react": "^0.511.0",
+    "lucide-react": "^1.86.0",
     "next": "^15.3.3",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
